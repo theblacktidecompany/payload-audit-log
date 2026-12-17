@@ -143,20 +143,37 @@ These keys are treated as secrets by default, at any depth in the data and in ch
 `password`, `hash`, `salt`, `resetPasswordToken`, `resetPasswordExpiration`, `_verificationToken`,
 `apiKey`, `apiKeyIndex`, `enableAPIKey`, `sessions`, `loginAttempts`, `lockUntil`.
 
-Add your own keys with the `secretFields` option. Secret values are never stored in any field,
-including the JSON fields:
+The exact names match case-sensitively. Beyond that list, any key whose words (split on camelCase,
+`_` and `-`, lowercased) include one of these words is also treated as a secret:
 
-- A changed secret is recorded only as `{ kind: 'secret', path, label }`. The entry says that it
-  changed, not what it changed to. The before and after values are never written.
-- Secret keys are removed from nested data in change values.
-- String values found under secret keys in the request data are replaced with `[redacted]` in
-  `error.name` and `error.message`, so a validation error cannot echo a password or token.
+`password`, `passcode`, `passphrase`, `secret`, `otp`, `totp`, `hotp`, `token`, `pin`.
 
-`SECRET_KEYS`, `redactSecrets` and `diffFields` are exported if you need the same behaviour in your
-own code.
+A key containing the word `code` or `codes` is also treated as a secret when its words include one
+of: `verification`, `verify`, `otp`, `auth`, `mfa`, `2fa`, `backup`, `recovery`, `reset`,
+`security`, `confirmation`, `one`. So `verificationCode`, `backupCodes` and `otpCode` are masked,
+while `postalCode`, `countryCode` and a bare `code` are not. A bare `code` is not masked by
+default; add it with `secretFields: ['code']` if your app uses that field name. Word matching is by
+whole word only, so `footprint` does not match `otp` and `tokenizer` does not match `token`.
+
+Add your own keys with the `secretFields` option; these names match exactly, like `SECRET_KEYS`.
+Secret values are never stored in plain text in any field, including the JSON fields. Every
+non-empty secret value is replaced by the mask `********` (`SECRET_MASK`), which is always eight
+asterisks so it never reveals the secret's length. `null`, `undefined` and `''` stay as they are.
+
+- A changed top-level secret is recorded only as `{ kind: 'secret', path, label }`. The entry says
+  that it changed, not what it changed to. History renders it as `Label: ******** → ********`, and
+  the stored change never contains either value.
+- Secret keys are kept in nested data in change values, with their non-empty values replaced by
+  `********`. The History tab and the JSON view show `********` for secret values at any depth.
+- String values found under secret keys in the request data are replaced with `********` in
+  `error.name` and `error.message`, so a validation error cannot echo a password, OTP, code or
+  token.
+
+`SECRET_KEYS`, `SECRET_MASK`, `isSecretKey`, `redactSecrets` and `diffFields` are exported if you
+need the same behaviour in your own code.
 
 Stored `request.path` values and `referer` headers strip the query string and fragment, and replace
-the path segment after `/reset/` and after `/verify/` with `[redacted]`, so reset and verification
+the path segment after `/reset/` and after `/verify/` with `********`, so reset and verification
 tokens never reach request fields. Failed auth operations `forgot-password`, `reset-password`,
 `refresh-token`, `logout`, `unlock` and `first-register` are not recorded at all; a failed `login` is
 still recorded as `login_failed`.
@@ -248,7 +265,8 @@ auditLogPlugin({
 A change is one of:
 
 - `{ kind: 'field', path, label, before, after, truncated?: true }` for a changed value.
-- `{ kind: 'secret', path, label }` for a changed value that must not be shown.
+- `{ kind: 'secret', path, label }` for a changed secret. History shows `Label: ******** → ********`
+  and the values are never stored.
 - `{ kind: 'block', op, blockId, blockType, box, group, before?, after?, from?, to?, truncated?: true }`
   for a block that was added, edited, moved or removed. `op` is `'added'`, `'edited'`, `'moved'` or
   `'removed'`; `box` is `{ key, label, number }` and identifies the block's position; `group` is
@@ -377,7 +395,7 @@ From the package root:
 
 - `auditLogPlugin` and the `AuditLogPluginOptions` type.
 - `writeAuditEvent(payload, entry, options)` to write an entry yourself.
-- `diffFields`, `redactSecrets` and `SECRET_KEYS`.
+- `diffFields`, `redactSecrets`, `isSecretKey`, `SECRET_KEYS` and `SECRET_MASK`.
 - `appendOnlySQL` and `dropAppendOnlySQL`.
 - `HEADER_ALLOW_LIST` and `DEFAULT_SLUG`.
 - Types: `Action`, `Result`, `ActorType`, `Context`, `Actor`, `StateAt`, `RequestInfo`, `BlockRef`,
