@@ -234,6 +234,86 @@ A change is one of:
 Return `[]` when nothing changed; returning `undefined` is treated as "use the default diff". The
 built-in diff is also exported as `diffFields(before, after, options)`.
 
+## Writing your own entries
+
+The plugin never writes the `promoted` action by itself. Apps that copy or promote records between
+environments record it with `writeAuditEvent`. The helper takes the Payload instance, a complete
+`AuditEntry`, and an optional options object:
+
+```ts
+import type { Payload, PayloadRequest } from 'payload'
+
+import type { AuditEntry } from '@theblacktidecompany/payload-audit-log'
+import { writeAuditEvent } from '@theblacktidecompany/payload-audit-log'
+
+export async function recordPromotion(payload: Payload, req: PayloadRequest): Promise<void> {
+  const entry: AuditEntry = {
+    action: 'promoted',
+    result: 'success',
+    error: null,
+    actor: {
+      id: '42',
+      name: 'Editor',
+      type: 'user',
+      collection: 'users',
+      email: 'editor@example.com',
+      keyName: null,
+      roles: ['editor'],
+    },
+    context: 'admin',
+    resourceType: 'pages',
+    resourceId: '123',
+    resourceKey: 'about-us',
+    resourceTitle: 'About us',
+    state: {
+      before: null,
+      after: { status: 'published', versionNumber: 3 },
+    },
+    changes: [
+      {
+        kind: 'field',
+        path: 'title',
+        label: 'Title',
+        before: 'About Us',
+        after: 'About us',
+      },
+    ],
+    request: {
+      id: req.headers.get('x-request-id') ?? 'promotion-1',
+      headers: {},
+      ip: null,
+      location: { city: null, country: null },
+      method: req.method ?? null,
+      path: req.url ?? null,
+      status: null,
+      userAgent: req.headers.get('user-agent'),
+    },
+  }
+
+  await writeAuditEvent(payload, entry, { req })
+}
+```
+
+The `actor` value is written in full because the plugin does not export an actor helper. Use the
+same field names as `AuditEntry` from `src/types.ts`: `id` and `email` are strings or `null`, and
+`roles` is a string array.
+
+When to pass `req`:
+
+- Inside your app's own save or transaction, pass `req` in the options object. The entry then commits
+  or rolls back together with that work.
+- From a script or job with no request, leave `req` out: `await writeAuditEvent(payload, entry)`.
+
+If you customised the audit collection's `slug` option, pass the same slug to the helper so the
+entry goes into the right collection:
+
+```ts
+await writeAuditEvent(payload, entry, { slug: 'activity-log' })
+```
+
+Pass both `req` and `slug` when you need them together. `writeAuditEvent` never throws. When it
+cannot write an entry, it logs the failure with `payload.logger.error`.
+
 ## Screens
 
 The plugin registers client components from `@theblacktidecompany/payload-audit-log/client`:
