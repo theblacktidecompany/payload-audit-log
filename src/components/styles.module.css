@@ -132,14 +132,6 @@
   background: var(--theme-elevation-50);
 }
 
-.row_clickable {
-  cursor: pointer;
-}
-
-.row_clickable:hover {
-  background: var(--theme-elevation-50);
-}
-
 .linkButton {
   background: transparent;
   border: 0;

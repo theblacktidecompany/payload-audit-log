@@ -144,7 +144,7 @@ export function AuditLogList({ collectionSlug }: Pick<ListViewClientProps, 'coll
             </thead>
             <tbody>
               {body.docs.map((doc, index) => (
-                <tr className={styles.row_clickable} key={doc.id} onClick={() => open(index)}>
+                <tr key={doc.id}>
                   <td>
                     <button className={styles.linkButton} onClick={() => open(index)} type="button">
                       {formatTime(doc.createdAt)}
