@@ -259,6 +259,32 @@ describe('afterChange', () => {
   })
 })
 
+describe('onInit', () => {
+  it('runs the existing onInit first, then probes transactions', async () => {
+    const order: string[] = []
+    const config = { ...baseConfig(), onInit: () => void order.push('existing') } as Config
+    const { out } = build({}, config)
+    const payload = {
+      db: {
+        beginTransaction: () => {
+          order.push('probe')
+          return Promise.resolve(null)
+        },
+        rollbackTransaction: vi.fn(),
+      },
+      logger: { warn: vi.fn() },
+    }
+    await out.onInit?.(payload as never)
+    expect(order).toEqual(['existing', 'probe'])
+    expect(payload.logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves onInit alone when disabled', () => {
+    const { out } = build({ enabled: false })
+    expect(out.onInit).toBeUndefined()
+  })
+})
+
 describe('afterError', () => {
   const runError = async (
     reqOpts: Parameters<typeof reqOf>[1],

@@ -2,7 +2,7 @@ import type { Payload } from 'payload'
 
 import config from '@payload-config'
 import { getPayload, handleEndpoints } from 'payload'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import { createRequest } from './helpers/createRequest.js'
 import { stopTestDb } from './payload.config.js'
@@ -183,6 +183,16 @@ describe('a save that fails over REST', () => {
 
     const stored = await payload.findByID({ id: post.id, collection: 'posts' })
     expect(stored.title).not.toBe(title)
+  })
+})
+
+describe('transactions probe', () => {
+  test('does not warn on the dev app, which has transactions on', async () => {
+    const { warnIfNoTransactions } = await import('../src/transactions.js')
+    const warn = vi.spyOn(payload.logger, 'warn')
+    await warnIfNoTransactions(payload)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
   })
 })
 

@@ -12,6 +12,7 @@ import {
   intentHook,
   writeAuditEvent,
 } from './hooks.js'
+import { warnIfNoTransactions } from './transactions.js'
 import { DEFAULT_SLUG } from './types.js'
 
 type EditViews = NonNullable<
@@ -119,6 +120,10 @@ export function auditLogPlugin(options: AuditLogPluginOptions): Plugin {
       hooks: {
         ...config.hooks,
         afterError: [...(config.hooks?.afterError ?? []), afterErrorHook(hookOptions)],
+      },
+      onInit: async (payload) => {
+        await config.onInit?.(payload)
+        await warnIfNoTransactions(payload)
       },
     }
   }
