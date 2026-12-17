@@ -1,9 +1,10 @@
 # @theblacktidecompany/payload-audit-log
 
-An audit log for Payload CMS 3. The plugin records every change, refused action and failed action,
-and every sign-in and sign-out, in an `audit-events` collection that can be read but not changed. It
-also adds an Audit log page to the admin panel, a History tab to each audited record, and a JSON
-History endpoint and CSV export.
+An audit log for Payload CMS 3. The plugin records every successful change and every sign-in and
+sign-out, and records refused and failed REST requests, in an `audit-events` collection that can be
+read but not changed. GraphQL and Local API errors are not recorded yet. It also adds an Audit log
+page to the admin panel, a History tab to each audited record, and a JSON History endpoint and CSV
+export.
 
 ## Install
 
@@ -56,8 +57,13 @@ always refuses create, update and delete.
 | `slug`              | `string`                                                               | `'audit-events'`                          | Collection slug for the audit entries. For Postgres, the table name is this slug with dashes replaced by underscores.                                                                                 |
 | `versionField`      | `null \| string`                                                       | `null`                                    | Name of a field holding a numeric version, recorded in `state.before.versionNumber` and `state.after.versionNumber`. The field is also ignored when diffing changes.                                  |
 
-An app can skip recording a single operation by setting `req.context.auditSkip = true` before the
-write.
+An app can skip recording a single operation by passing `context: { auditSkip: true }` to that
+Payload call. `auditSkip` is read from `req.context`, so pass it per call rather than setting it on a
+shared `req`.
+
+Requests authenticated with Payload's built-in API key strategy (`req.user._strategy === 'api-key'`)
+are recorded with actor type `api_key` and `keyName` from the user's name or title, even when their
+collection is not listed in `apiKeyCollections`. Such callers never receive History.
 
 ## What's recorded
 
@@ -116,6 +122,9 @@ Deleted records have an empty `changes` list and `state.after` is `null`.
 | `refused` | The action was rejected before it completed, with status 400, 401, 403 or 423 (validation, auth or access). |
 | `failed`  | The action raised any other error.                                                                          |
 
+Refused and failed entries are written for REST requests only. GraphQL and Local API errors are not
+recorded yet.
+
 ### Request details
 
 `request.headers` holds only these headers, never `authorization`, `cookie` or `set-cookie`:
@@ -146,11 +155,23 @@ including the JSON fields:
 `SECRET_KEYS`, `redactSecrets` and `diffFields` are exported if you need the same behaviour in your
 own code.
 
+Stored `request.path` values and `referer` headers strip the query string and fragment, and replace
+the path segment after `/reset/` and after `/verify/` with `[redacted]`, so reset and verification
+tokens never reach request fields. Failed auth operations `forgot-password`, `reset-password`,
+`refresh-token`, `logout`, `unlock` and `first-register` are not recorded at all; a failed `login` is
+still recorded as `login_failed`.
+
+History checks that the reader can read the record, but change values were captured with the
+writer's access. A reader without field-level read access to a field can still see that field's
+before and after values in History. Apps that use field-level read access on audited collections
+should pass `secretFields` or a `describe` that leaves those fields out.
+
 ## Transactions
 
 Success entries are written inside the save's transaction. If the save fails and rolls back, its
 "success" entry rolls back with it, so no false success entry is left behind. Refused and failed
-entries are written by a config `afterError` hook in their own transaction, outside the save.
+entries are written by a config `afterError` hook in their own transaction, outside the save, for
+REST requests only.
 
 The rollback guarantee holds only when the database adapter runs transactions:
 
@@ -366,7 +387,7 @@ From `./client`: `AuditLogList` and `RecordHistory`.
 
 ## Compatibility
 
-- Payload `^3.90.0`.
+- Payload `^3.90.0`, `@payloadcms/ui` `^3.90.0` and React `^19.0.0` are peer dependencies.
 - Postgres, SQLite and MongoDB.
 - The admin screens use React 19 and `@payloadcms/ui`.
 
