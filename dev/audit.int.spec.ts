@@ -11,7 +11,7 @@ interface Entry {
   action: string
   actor: Record<string, unknown>
   changes: Record<string, unknown>[]
-  error: null | { message?: string }
+  error: { message?: string } | null
   id: number | string
   request: Record<string, unknown>
   requestId: string
