@@ -52,6 +52,15 @@ describe('history endpoint', () => {
     expect(find).not.toHaveBeenCalled()
   })
 
+  it('404s for an anonymous caller without reading the record', async () => {
+    const { find, findByID, req } = makeReq({ user: null })
+    const res = await handler(req)
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual(NOT_FOUND)
+    expect(findByID).not.toHaveBeenCalled()
+    expect(find).not.toHaveBeenCalled()
+  })
+
   it('404s for an API key user', async () => {
     const { find, findByID, req } = makeReq({ user: { id: 'r1', collection: 'robots' } })
     const res = await handler(req)

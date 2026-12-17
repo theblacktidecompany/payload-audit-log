@@ -99,6 +99,9 @@ export function historyEndpoint(options: EndpointOptions): Endpoint {
       if (!options.collections.includes(resource)) {
         return notFound()
       }
+      if (!req.user) {
+        return notFound()
+      }
       const userCollection = (req.user as { collection?: string } | null | undefined)?.collection
       if (userCollection && options.apiKeyCollections.includes(userCollection)) {
         return notFound()
