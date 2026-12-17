@@ -5,14 +5,13 @@ import { useEffect, useState } from 'react'
 import type { HistoryPage, StoredEntry } from './entry.js'
 
 import { DEFAULT_SLUG } from '../types.js'
-import { useAuditApi } from './api.js'
+import { AuditApiError, useAuditApi } from './api.js'
 import styles from './styles.module.css'
 import { Timeline } from './Timeline.js'
 
 const PAGE_SIZE = 20
 
 interface Props {
-  /** The audited collection's slug. */
   /** The audit collection's slug. Defaults to the plugin's default. */
   auditSlug?: string
   collection: string
@@ -40,9 +39,16 @@ export function HistoryPanel({ id, auditSlug = DEFAULT_SLUG, collection }: Props
         setState('ready')
       })
       .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) {
-          setState('error')
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return
         }
+        if (error instanceof AuditApiError && error.status === 404) {
+          setEntries([])
+          setTotal(0)
+          setState('ready')
+          return
+        }
+        setState('error')
       })
     return () => controller.abort()
   }, [auditSlug, collection, get, id, page])
