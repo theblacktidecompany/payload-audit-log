@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 
 import type { HistoryPage, StoredEntry } from './entry.js'
 
+import { DEFAULT_SLUG } from '../types.js'
 import { useAuditApi } from './api.js'
 import styles from './styles.module.css'
 import { Timeline } from './Timeline.js'
@@ -12,13 +13,15 @@ const PAGE_SIZE = 20
 
 interface Props {
   /** The audited collection's slug. */
+  /** The audit collection's slug. Defaults to the plugin's default. */
+  auditSlug?: string
   collection: string
   id: number | string
 }
 
 /** The timeline of one record, 20 at a time. */
-export function HistoryPanel({ id, collection }: Props) {
-  const { auditSlug, get } = useAuditApi()
+export function HistoryPanel({ id, auditSlug = DEFAULT_SLUG, collection }: Props) {
+  const { get } = useAuditApi()
   const [entries, setEntries] = useState<StoredEntry[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)

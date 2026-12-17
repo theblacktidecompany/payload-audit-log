@@ -92,7 +92,7 @@ export function auditLogPlugin(options: AuditLogPluginOptions): Plugin {
               edit: {
                 ...admin.components?.views?.edit,
                 auditHistory: {
-                  Component: HISTORY_VIEW_COMPONENT,
+                  Component: { clientProps: { auditSlug: slug }, path: HISTORY_VIEW_COMPONENT },
                   path: '/history',
                   tab: { href: '/history', label: 'History' },
                 },

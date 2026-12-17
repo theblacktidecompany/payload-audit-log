@@ -186,6 +186,7 @@ export function AuditLogList({ collectionSlug }: Pick<ListViewClientProps, 'coll
         </div>
         {entry && (
           <AuditDetails
+            collectionSlug={collectionSlug}
             entry={entry}
             hasNext={selected !== null && selected < body.docs.length - 1}
             hasPrevious={selected !== null && selected > 0}

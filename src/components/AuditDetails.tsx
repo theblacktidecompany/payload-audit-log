@@ -12,6 +12,8 @@ import { actionLabel, resultLabel } from './labels.js'
 import styles from './styles.module.css'
 
 interface Props {
+  /** The audit collection's slug. */
+  collectionSlug: string
   entry: StoredEntry
   hasNext: boolean
   hasPrevious: boolean
@@ -27,6 +29,7 @@ const pillStyle = { failed: 'error', refused: 'warning', success: 'success' } as
 /** The panel for one entry: overview, raw JSON, and the record's history. */
 export function AuditDetails({
   slug,
+  collectionSlug,
   entry,
   hasNext,
   hasPrevious,
@@ -101,6 +104,7 @@ export function AuditDetails({
         </div>
         {tab === 'history' && entry.resourceType && entry.resourceId ? (
           <HistoryPanel
+            auditSlug={collectionSlug}
             collection={entry.resourceType}
             id={entry.resourceId}
             key={`${entry.resourceType}/${entry.resourceId}`}

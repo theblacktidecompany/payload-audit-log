@@ -77,28 +77,28 @@ export function FilterBar({ onChange, query, zone }: Props) {
             Clear filters
           </Button>
         )}
-        <div className={styles.field}>
-          <label htmlFor={`${id}-from`}>From</label>
+        <label className={styles.field}>
+          <span>From</span>
           <input
-            id={`${id}-from`}
+            aria-label="From date"
             onChange={(event) =>
               onChange({ ...query, from: fromDateInput(event.target.value, 'start'), page: 1 })
             }
             type="date"
             value={toDateInput(query.from)}
           />
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={`${id}-to`}>To</label>
+        </label>
+        <label className={styles.field}>
+          <span>To</span>
           <input
-            id={`${id}-to`}
+            aria-label="To date"
             onChange={(event) =>
               onChange({ ...query, page: 1, to: fromDateInput(event.target.value, 'end') })
             }
             type="date"
             value={toDateInput(query.to)}
           />
-        </div>
+        </label>
         <span className={styles.muted}>Times in {zone}</span>
       </div>
       {adding && (
@@ -137,14 +137,10 @@ export function FilterBar({ onChange, query, zone }: Props) {
               <option value="is_not">is not</option>
             </select>
           </div>
-          <div className={styles.field}>
-            <label htmlFor={`${id}-value`}>Filter value</label>
+          <label className={styles.field}>
+            <span>Filter value</span>
             {options ? (
-              <select
-                id={`${id}-value`}
-                onChange={(event) => setValue(event.target.value)}
-                value={value}
-              >
+              <select onChange={(event) => setValue(event.target.value)} value={value}>
                 <option value="">Choose…</option>
                 {Object.entries(options).map(([key, label]) => (
                   <option key={key} value={key}>
@@ -154,13 +150,13 @@ export function FilterBar({ onChange, query, zone }: Props) {
               </select>
             ) : (
               <input
-                id={`${id}-value`}
+                aria-label="Filter value"
                 onChange={(event) => setValue(event.target.value)}
                 type="text"
                 value={value}
               />
             )}
-          </div>
+          </label>
           <Button buttonStyle="primary" disabled={!value.trim()} onClick={add} size="medium">
             Apply
           </Button>

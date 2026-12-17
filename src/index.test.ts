@@ -116,7 +116,10 @@ describe('plugin config', () => {
       unknown
     >
     expect(edit.auditHistory).toEqual({
-      Component: '@theblacktidecompany/payload-audit-log/client#RecordHistory',
+      Component: {
+        clientProps: { auditSlug: 'audit-events' },
+        path: '@theblacktidecompany/payload-audit-log/client#RecordHistory',
+      },
       path: '/history',
       tab: { href: '/history', label: 'History' },
     })
@@ -125,6 +128,15 @@ describe('plugin config', () => {
     const off = build({ historyTab: false, listView: false })
     expect(off.find('audit-events').admin?.components).toBeUndefined()
     expect(off.find('posts').admin).toBeUndefined()
+  })
+
+  it('hands a custom audit slug to the History tab', () => {
+    const { find } = build({ slug: 'trail' })
+    const edit = find('posts').admin?.components?.views?.edit as unknown as Record<
+      string,
+      { Component: { clientProps: { auditSlug: string } } }
+    >
+    expect(edit.auditHistory.Component.clientProps.auditSlug).toBe('trail')
   })
 
   it('returns the config unchanged when disabled', () => {
