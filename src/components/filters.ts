@@ -47,9 +47,7 @@ export function toWhere(query: ListQuery): { and: Record<string, unknown>[] } {
 
 export function toSearchParams(query: ListQuery): URLSearchParams {
   const params = new URLSearchParams()
-  if (query.from) {
-    params.set('from', query.from)
-  }
+  params.set('from', query.from)
   if (query.to) {
     params.set('to', query.to)
   }
@@ -76,10 +74,12 @@ const parseFilter = (raw: string): Filter | undefined => {
   return { field: field as FilterField, op, value: raw.slice(second + 1) }
 }
 
-/** Reads a query from the URL. With no range given it is the last 7 days up to `now`. */
+/** Reads a query from the URL. With no range given it is the last 7 days, open-ended. */
 export function fromSearchParams(params: URLSearchParams, now: Date): ListQuery {
-  const to = params.get('to') ?? now.toISOString()
-  const from = params.get('from') ?? new Date(now.getTime() - DEFAULT_DAYS * DAY).toISOString()
+  const to = params.get('to') ?? ''
+  const from = params.has('from')
+    ? (params.get('from') ?? '')
+    : new Date(now.getTime() - DEFAULT_DAYS * DAY).toISOString()
   const page = Number.parseInt(params.get('page') ?? '', 10)
   const filters = params
     .getAll('f')

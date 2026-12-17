@@ -59,9 +59,16 @@ describe('search params', () => {
     expect(fromSearchParams(params, now)).toEqual(query)
   })
 
-  test('the default range is the last 7 days from now', () => {
+  test('round-trips empty bounds', () => {
+    const query: ListQuery = { ...base, from: '', to: '' }
+    const params = toSearchParams(query)
+    expect(params.has('from')).toBe(true)
+    expect(fromSearchParams(new URLSearchParams(params.toString()), now)).toEqual(query)
+  })
+
+  test('the default range is the last 7 days, open-ended', () => {
     const query = fromSearchParams(new URLSearchParams(), now)
-    expect(query.to).toBe('2026-12-17T12:00:00.000Z')
+    expect(query.to).toBe('')
     expect(query.from).toBe('2026-12-10T12:00:00.000Z')
     expect(query.filters).toEqual([])
     expect(query.page).toBe(1)
