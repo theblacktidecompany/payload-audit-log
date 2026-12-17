@@ -110,6 +110,8 @@ export function auditLogPlugin(options: AuditLogPluginOptions): Plugin {
         auditEventsCollection({
           slug,
           admin: options.admin,
+          apiKeyCollections: hookOptions.apiKeyCollections,
+          collections: hookOptions.collections,
           listView: options.listView,
           read: options.read,
         }),

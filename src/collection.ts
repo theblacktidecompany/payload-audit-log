@@ -2,6 +2,7 @@ import type { Access, CollectionConfig, Field } from 'payload'
 
 import type { Action, Context, Result } from './types.js'
 
+import { auditEndpoints } from './endpoints.js'
 import { DEFAULT_SLUG } from './types.js'
 
 export const LIST_VIEW_COMPONENT = '@theblacktidecompany/payload-audit-log/client#AuditLogList'
@@ -9,6 +10,8 @@ export const HISTORY_VIEW_COMPONENT = '@theblacktidecompany/payload-audit-log/cl
 
 export interface AuditCollectionOptions {
   admin?: CollectionConfig['admin']
+  apiKeyCollections?: string[]
+  collections?: string[]
   listView?: boolean
   read: Access
   slug?: string
@@ -59,8 +62,9 @@ export function auditEventsCollection(options: AuditCollectionOptions): Collecti
       },
     }
   }
+  const slug = options.slug ?? DEFAULT_SLUG
   return {
-    slug: options.slug ?? DEFAULT_SLUG,
+    slug,
     access: {
       create: () => false,
       delete: () => false,
@@ -69,6 +73,12 @@ export function auditEventsCollection(options: AuditCollectionOptions): Collecti
     },
     admin,
     defaultSort: '-createdAt',
+    endpoints: auditEndpoints({
+      slug,
+      apiKeyCollections: options.apiKeyCollections ?? [],
+      collections: options.collections ?? [],
+      read: options.read,
+    }),
     fields: [
       select('action', ACTIONS),
       select('result', RESULTS),
