@@ -12,6 +12,7 @@ import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 
 import { auditLogPlugin } from '../src/index.js'
+import { devUser } from './helpers/credentials.js'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -134,6 +135,23 @@ const buildDevConfig = async () => {
         ),
       }),
     ],
+    // The e2e tests sign in as the dev user, so the dev server makes sure one exists.
+    onInit: async (payload) => {
+      if (process.env.VITEST) {
+        return
+      }
+      const existing = await payload.find({
+        collection: 'users',
+        limit: 1,
+        where: { email: { equals: devUser.email } },
+      })
+      if (existing.totalDocs === 0) {
+        await payload.create({
+          collection: 'users',
+          data: { email: devUser.email, password: devUser.password },
+        })
+      }
+    },
     secret: process.env.PAYLOAD_SECRET ?? 'dev-secret-not-for-production',
     sharp,
     typescript: {
