@@ -2,13 +2,7 @@ import type { PayloadRequest } from 'payload'
 
 import { describe, expect, it } from 'vitest'
 
-import {
-  actorOf,
-  contextOf,
-  HEADER_ALLOW_LIST,
-  requestIdOf,
-  requestInfoOf,
-} from './request.js'
+import { actorOf, contextOf, HEADER_ALLOW_LIST, requestIdOf, requestInfoOf } from './request.js'
 
 interface FakeOptions {
   adminRoute?: string
@@ -70,7 +64,10 @@ describe('actorOf', () => {
   })
 
   it('treats api key collections as api_key with keyName', () => {
-    const actor = actorOf(fake({ user: { id: 'k1', collection: 'api-clients', title: 'CI' } }), opts)
+    const actor = actorOf(
+      fake({ user: { id: 'k1', collection: 'api-clients', title: 'CI' } }),
+      opts,
+    )
     expect(actor.type).toBe('api_key')
     expect(actor.keyName).toBe('CI')
     expect(actor.name).toBe('CI')
@@ -90,7 +87,10 @@ describe('contextOf', () => {
     expect(contextOf(fake({ url: 'http://x/api/posts' }), o)).toBe('api')
   })
   it('admin referer is admin', () => {
-    const req = fake({ headers: { referer: 'http://x/admin/collections/posts/1' }, url: 'http://x/x' })
+    const req = fake({
+      headers: { referer: 'http://x/admin/collections/posts/1' },
+      url: 'http://x/x',
+    })
     expect(contextOf(req, { apiPrefix: null })).toBe('admin')
   })
   it('honours a custom admin route', () => {

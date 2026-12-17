@@ -47,7 +47,10 @@ const pathOf = (req: PayloadRequest): null | string => {
   }
 }
 
-export function actorOf(req: PayloadRequest, options: { apiKeyCollections: readonly string[] }): Actor {
+export function actorOf(
+  req: PayloadRequest,
+  options: { apiKeyCollections: readonly string[] },
+): Actor {
   const user = req.user as null | Record<string, unknown> | undefined
   if (!user) {
     return {

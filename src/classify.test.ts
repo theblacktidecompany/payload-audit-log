@@ -117,9 +117,7 @@ describe('classifyWrite', () => {
   })
 
   it('rule 6: drafts on is draft_saved', () => {
-    expect(classifyWrite(facts({ doc: { _status: 'draft' }, hasDrafts: true }))).toBe(
-      'draft_saved',
-    )
+    expect(classifyWrite(facts({ doc: { _status: 'draft' }, hasDrafts: true }))).toBe('draft_saved')
   })
 
   it('rule 6: saving a draft on a published record is draft_saved', () => {

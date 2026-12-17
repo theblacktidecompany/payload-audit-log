@@ -22,10 +22,7 @@ describe('diffFields', () => {
   })
 
   it('reports a nested array change as one change at the top-level path', () => {
-    const changes = diffFields(
-      { items: [{ a: 1 }, { a: 2 }] },
-      { items: [{ a: 1 }, { a: 3 }] },
-    )
+    const changes = diffFields({ items: [{ a: 1 }, { a: 2 }] }, { items: [{ a: 1 }, { a: 3 }] })
     expect(changes).toHaveLength(1)
     expect(changes[0]).toMatchObject({ kind: 'field', path: 'items' })
   })
