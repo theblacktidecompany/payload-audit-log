@@ -226,10 +226,12 @@ auditLogPlugin({
 
 A change is one of:
 
-- `{ kind: 'field', path, label, before, after, truncated? }` for a changed value.
+- `{ kind: 'field', path, label, before, after, truncated?: true }` for a changed value.
 - `{ kind: 'secret', path, label }` for a changed value that must not be shown.
-- `{ kind: 'block', op, blockId, blockType, block, group, before?, after?, from?, to?, truncated? }`
-  for a block that was added, edited, moved or removed.
+- `{ kind: 'block', op, blockId, blockType, box, group, before?, after?, from?, to?, truncated?: true }`
+  for a block that was added, edited, moved or removed. `op` is `'added'`, `'edited'`, `'moved'` or
+  `'removed'`; `box` is `{ key, label, number }` and identifies the block's position; `group` is
+  `{ index, name }` or `null`; `from` and `to` are numbers when a block moves.
 
 Return `[]` when nothing changed; returning `undefined` is treated as "use the default diff". The
 built-in diff is also exported as `diffFields(before, after, options)`.
@@ -284,7 +286,7 @@ export async function recordPromotion(payload: Payload, req: PayloadRequest): Pr
       ip: null,
       location: { city: null, country: null },
       method: req.method ?? null,
-      path: req.url ?? null,
+      path: req.url ? new URL(req.url).pathname : null,
       status: null,
       userAgent: req.headers.get('user-agent'),
     },
@@ -295,7 +297,7 @@ export async function recordPromotion(payload: Payload, req: PayloadRequest): Pr
 ```
 
 The `actor` value is written in full because the plugin does not export an actor helper. Use the
-same field names as `AuditEntry` from `src/types.ts`: `id` and `email` are strings or `null`, and
+same field names as the exported `AuditEntry` type: `id` and `email` are strings or `null`, and
 `roles` is a string array.
 
 When to pass `req`:
@@ -311,8 +313,10 @@ entry goes into the right collection:
 await writeAuditEvent(payload, entry, { slug: 'activity-log' })
 ```
 
-Pass both `req` and `slug` when you need them together. `writeAuditEvent` never throws. When it
-cannot write an entry, it logs the failure with `payload.logger.error`.
+Pass both `req` and `slug` when you need them together. `writeAuditEvent` itself never throws. When
+it cannot write an entry, it logs the failure with `payload.logger.error`. But on Postgres, when a
+`req`-bound write fails, the database aborts the surrounding transaction, so the app's own save then
+fails as well.
 
 ## Screens
 

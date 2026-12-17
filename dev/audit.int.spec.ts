@@ -4,6 +4,8 @@ import config from '@payload-config'
 import { getPayload, handleEndpoints } from 'payload'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
+import type { Change } from '../src/types.js'
+
 import { createRequest } from './helpers/createRequest.js'
 import { stopTestDb } from './payload.config.js'
 
@@ -87,7 +89,9 @@ describe('audit entries from the local API', () => {
     const entries = await entriesFor(post.id)
     const update = entries[entries.length - 1]
     expect(update.result).toBe('success')
-    const change = (update.changes as Entry[]).find((c) => c.kind === 'field' && c.path === 'title')
+    const change = (update.changes as Change[]).find(
+      (c) => c.kind === 'field' && c.path === 'title',
+    )
     expect(change).toMatchObject({ after, before, kind: 'field' })
   })
 
