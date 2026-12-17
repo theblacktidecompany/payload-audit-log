@@ -1,0 +1,6 @@
+.superpowers
+dist
+docs
+bun.lock
+.next
+dev/payload-types.ts

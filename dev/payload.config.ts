@@ -1,0 +1,100 @@
+import type { Config } from 'payload'
+
+import { mongooseAdapter } from '@payloadcms/db-mongodb'
+import { postgresAdapter } from '@payloadcms/db-postgres'
+import { sqliteAdapter } from '@payloadcms/db-sqlite'
+import { lexicalEditor } from '@payloadcms/richtext-lexical'
+import fs from 'fs'
+import { MongoMemoryReplSet } from 'mongodb-memory-server'
+import path from 'path'
+import { buildConfig } from 'payload'
+import sharp from 'sharp'
+import { fileURLToPath } from 'url'
+
+const filename = fileURLToPath(import.meta.url)
+const dirname = path.dirname(filename)
+
+if (!process.env.ROOT_DIR) {
+  process.env.ROOT_DIR = dirname
+}
+
+/**
+ * Picks the database from TEST_DB: sqlite (default, file dev/test.db), postgres (DATABASE_URL)
+ * or mongodb (an in-memory replica set).
+ */
+let memoryDB: MongoMemoryReplSet | undefined
+
+/** Stops the in-memory MongoDB started for TEST_DB=mongodb. Call it after payload.destroy(). */
+export const stopTestDb = async (): Promise<void> => {
+  await memoryDB?.stop()
+  memoryDB = undefined
+}
+
+const buildDatabase = async (): Promise<Config['db']> => {
+  const kind = process.env.TEST_DB || 'sqlite'
+
+  if (kind === 'postgres') {
+    return postgresAdapter({
+      pool: { connectionString: process.env.DATABASE_URL || '' },
+      push: true,
+    })
+  }
+
+  if (kind === 'mongodb') {
+    memoryDB = await MongoMemoryReplSet.create({
+      replSet: { count: 1, dbName: 'payloadmemory' },
+    })
+    return mongooseAdapter({ ensureIndexes: true, url: `${memoryDB.getUri()}&retryWrites=true` })
+  }
+
+  const dbFile = path.resolve(dirname, 'test.db')
+  // Tests start from a clean file. The dev server builds this config once per bundle, so it must
+  // not delete a file another bundle already has open.
+  if (process.env.VITEST) {
+    fs.rmSync(dbFile, { force: true })
+  }
+  return sqliteAdapter({ client: { url: `file:${dbFile}` } })
+}
+
+const buildDevConfig = async () => {
+  return buildConfig({
+    admin: {
+      importMap: {
+        baseDir: path.resolve(dirname),
+      },
+      user: 'users',
+    },
+    collections: [
+      {
+        slug: 'users',
+        auth: true,
+        fields: [],
+      },
+      {
+        slug: 'posts',
+        fields: [
+          { name: 'title', type: 'text', required: true },
+          { name: 'content', type: 'textarea' },
+        ],
+        trash: true,
+        versions: { drafts: true },
+      },
+      {
+        slug: 'media',
+        fields: [],
+        upload: {
+          staticDir: path.resolve(dirname, 'media'),
+        },
+      },
+    ],
+    db: await buildDatabase(),
+    editor: lexicalEditor(),
+    secret: process.env.PAYLOAD_SECRET ?? 'dev-secret-not-for-production',
+    sharp,
+    typescript: {
+      outputFile: path.resolve(dirname, 'payload-types.ts'),
+    },
+  })
+}
+
+export default buildDevConfig()
