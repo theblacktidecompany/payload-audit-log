@@ -1,6 +1,7 @@
 'use client'
 import type { Change } from '../types.js'
 
+import { SECRET_MASK } from '../changes.js'
 import { valueText } from './entry.js'
 import styles from './styles.module.css'
 import { wordDiff } from './wordDiff.js'
@@ -68,7 +69,11 @@ function blockText(change: Extract<Change, { kind: 'block' }>): string {
 
 function Item({ change }: { change: Change }) {
   if (change.kind === 'secret') {
-    return <span>{change.label} changed</span>
+    return (
+      <span>
+        {change.label}: {SECRET_MASK} → {SECRET_MASK}
+      </span>
+    )
   }
   if (change.kind === 'block') {
     return (
@@ -98,7 +103,7 @@ function Item({ change }: { change: Change }) {
   )
 }
 
-/** What changed, one line per change. Secret values are never shown, only that they changed. */
+/** What changed, one line per change. Secret values are masked with asterisks. */
 export function ChangeList({ changes }: { changes: Change[] }) {
   if (!Array.isArray(changes) || changes.length === 0) {
     return <p className={styles.muted}>No field changes.</p>

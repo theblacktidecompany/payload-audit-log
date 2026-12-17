@@ -132,7 +132,7 @@ export function auditLogPlugin(options: AuditLogPluginOptions): Plugin {
 }
 
 export { writeAuditEvent }
-export { diffFields, redactSecrets, SECRET_KEYS } from './changes.js'
+export { diffFields, isSecretKey, redactSecrets, SECRET_KEYS, SECRET_MASK } from './changes.js'
 export { appendOnlySQL, dropAppendOnlySQL } from './postgres.js'
 export { HEADER_ALLOW_LIST } from './request.js'
 export type * from './types.js'

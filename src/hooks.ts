@@ -3,7 +3,7 @@ import type { CollectionConfig, Config, Payload, PayloadRequest } from 'payload'
 import type { Intent } from './intent.js'
 import type { Action, Actor, AuditEntry, Change, Result } from './types.js'
 
-import { diffFields, redactSecrets, SECRET_KEYS } from './changes.js'
+import { diffFields, isSecretKey, redactSecrets, SECRET_MASK } from './changes.js'
 import { classifyWrite, stateOf } from './classify.js'
 import { intentOf, popIntent, pushIntent } from './intent.js'
 import { actorOf, contextOf, requestInfoOf } from './request.js'
@@ -104,19 +104,18 @@ function hasDrafts(collection: { versions?: unknown }): boolean {
   return Boolean(versions && versions.drafts)
 }
 
-function isSecretPath(path: string, secrets: Set<string>): boolean {
+function isSecretPath(path: string, secretFields: readonly string[]): boolean {
   return path
     .split('.')
     .map((segment) => segment.replace(/\[\d+\]/g, ''))
-    .some((segment) => secrets.has(segment))
+    .some((segment) => isSecretKey(segment, secretFields))
 }
 
 function prepareDescribedChanges(changes: Change[], secretFields: string[]): Change[] {
-  const secrets = new Set<string>([...SECRET_KEYS, ...secretFields])
   const out: Change[] = []
   for (const change of changes) {
     if (change.kind === 'field') {
-      if (isSecretPath(change.path, secrets)) {
+      if (isSecretPath(change.path, secretFields)) {
         continue
       }
       out.push({
@@ -355,7 +354,7 @@ export function afterLogoutHook(options: HookOptions): AfterLogoutHook {
 }
 
 /** Every non-empty string found under a secret key, at any depth. */
-function secretValues(data: unknown, secrets: Set<string>): string[] {
+function secretValues(data: unknown, secretFields: readonly string[]): string[] {
   const found: string[] = []
   const walk = (node: unknown, secret: boolean): void => {
     if (typeof node === 'string') {
@@ -366,7 +365,7 @@ function secretValues(data: unknown, secrets: Set<string>): string[] {
       node.forEach((child) => walk(child, secret))
     } else if (node !== null && typeof node === 'object') {
       for (const [key, child] of Object.entries(node)) {
-        walk(child, secret || secrets.has(key))
+        walk(child, secret || isSecretKey(key, secretFields))
       }
     }
   }
@@ -377,14 +376,13 @@ function secretValues(data: unknown, secrets: Set<string>): string[] {
 function redactText(text: string, values: string[]): string {
   let out = text
   for (const value of [...values].sort((a, b) => b.length - a.length)) {
-    out = out.split(value).join('[redacted]')
+    out = out.split(value).join(SECRET_MASK)
   }
   return out
 }
 
 export function afterErrorHook(options: HookOptions): AfterErrorHook {
   const audited = new Set([...options.authCollections, ...options.collections])
-  const secrets = new Set([...options.secretFields, ...SECRET_KEYS])
   return async ({ collection, error, req, result }) => {
     try {
       const method = req.method?.toUpperCase()
@@ -449,7 +447,7 @@ export function afterErrorHook(options: HookOptions): AfterErrorHook {
         }
       }
 
-      const values = secretValues(data, secrets)
+      const values = secretValues(data, options.secretFields)
       const rawMessage = databaseErrorMessage(error)
       await writeAuditEvent(
         req.payload,

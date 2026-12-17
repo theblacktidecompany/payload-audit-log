@@ -2,6 +2,8 @@ import type { PayloadRequest } from 'payload'
 
 import type { Actor, Context, RequestInfo } from './types.js'
 
+import { SECRET_MASK } from './changes.js'
+
 export const HEADER_ALLOW_LIST: readonly string[] = [
   'user-agent',
   'referer',
@@ -36,8 +38,8 @@ export function sanitizeRequestPath(value: string): string {
       continue
     }
     const next = segments[index + 1]
-    if (next && next !== '[redacted]') {
-      segments[index + 1] = '[redacted]'
+    if (next && next !== SECRET_MASK) {
+      segments[index + 1] = SECRET_MASK
     }
   }
   return `${origin}${segments.join('/')}`

@@ -1,5 +1,7 @@
 import type { Change } from './types.js'
 
+export const SECRET_MASK = '********'
+
 export const SECRET_KEYS: readonly string[] = [
   'password',
   'hash',
@@ -14,6 +16,54 @@ export const SECRET_KEYS: readonly string[] = [
   'loginAttempts',
   'lockUntil',
 ]
+
+const SECRET_WORDS: ReadonlySet<string> = new Set([
+  'hotp',
+  'otp',
+  'passcode',
+  'passphrase',
+  'password',
+  'pin',
+  'secret',
+  'token',
+  'totp',
+])
+
+const CODE_WORDS: ReadonlySet<string> = new Set([
+  '2fa',
+  'auth',
+  'backup',
+  'confirmation',
+  'mfa',
+  'one',
+  'otp',
+  'recovery',
+  'reset',
+  'security',
+  'verification',
+  'verify',
+])
+
+const wordsOf = (key: string): string[] =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+
+/** Whether a field name is a secret, by exact name or by common secret words. */
+export function isSecretKey(key: string, extra: readonly string[] = []): boolean {
+  if (SECRET_KEYS.includes(key) || extra.includes(key)) {
+    return true
+  }
+  const words = wordsOf(key)
+  if (words.some((word) => SECRET_WORDS.has(word))) {
+    return true
+  }
+  const hasCode = words.some((word) => word === 'code' || word === 'codes')
+  return hasCode && words.some((word) => CODE_WORDS.has(word))
+}
 
 export const MAX_VALUE_CHARS = 10_000
 
@@ -32,9 +82,8 @@ export interface DiffOptions {
   secrets?: readonly string[]
 }
 
-/** Deep copy of `value` with secret keys removed at any depth. Never mutates the input. */
-export function redactSecrets(value: unknown, secrets: readonly string[] = SECRET_KEYS): unknown {
-  const blocked = new Set<string>([...SECRET_KEYS, ...secrets])
+/** Deep copy of `value` with every non-empty secret value replaced by SECRET_MASK. Never mutates the input. */
+export function redactSecrets(value: unknown, secrets: readonly string[] = []): unknown {
   const walk = (node: unknown): unknown => {
     if (Array.isArray(node)) {
       return node.map(walk)
@@ -45,7 +94,9 @@ export function redactSecrets(value: unknown, secrets: readonly string[] = SECRE
       }
       const out: Record<string, unknown> = {}
       for (const [key, child] of Object.entries(node)) {
-        if (!blocked.has(key)) {
+        if (isSecretKey(key, secrets)) {
+          out[key] = child === null || child === undefined || child === '' ? child : SECRET_MASK
+        } else {
           out[key] = walk(child)
         }
       }
@@ -85,8 +136,7 @@ export function diffFields(
 ): Change[] {
   const labels = options.labels ?? {}
   const skip = new Set<string>([...(options.ignore ?? []), ...BOOKKEEPING_KEYS])
-  const secrets = [...SECRET_KEYS, ...(options.secrets ?? [])]
-  const secretSet = new Set(secrets)
+  const secrets = options.secrets ?? []
 
   const keys = [...Object.keys(after)]
   if (before) {
@@ -106,7 +156,7 @@ export function diffFields(
     const prior = before ? before[key] : undefined
     const next = after[key]
 
-    if (secretSet.has(key)) {
+    if (isSecretKey(key, secrets)) {
       const changed = before ? fingerprint(prior, []) !== fingerprint(next, []) : !isEmpty(next)
       if (changed) {
         changes.push({ kind: 'secret', label, path: key })

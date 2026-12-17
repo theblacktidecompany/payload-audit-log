@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { clip, diffFields, MAX_VALUE_CHARS, redactSecrets, SECRET_KEYS } from './changes.js'
+import {
+  clip,
+  diffFields,
+  isSecretKey,
+  MAX_VALUE_CHARS,
+  redactSecrets,
+  SECRET_KEYS,
+  SECRET_MASK,
+} from './changes.js'
 
 describe('diffFields', () => {
   it('reports changed top-level fields with labels', () => {
@@ -57,18 +65,46 @@ describe('diffFields', () => {
     expect(text).not.toContain('new-secret')
   })
 
+  it('still compares top-level secret values exactly', () => {
+    expect(diffFields({ otp: '123456' }, { otp: '123456' })).toEqual([])
+    expect(diffFields({ otp: '123456' }, { otp: '654321' })).toEqual([
+      { kind: 'secret', label: 'otp', path: 'otp' },
+    ])
+  })
+
   it('records nothing for an unchanged secret', () => {
     expect(diffFields({ password: 'same' }, { password: 'same' })).toEqual([])
   })
 
   it('supports extra options.secrets names', () => {
-    const changes = diffFields({ token: 'a' }, { token: 'b' }, { secrets: ['token'] })
-    expect(changes).toEqual([{ kind: 'secret', label: 'token', path: 'token' }])
+    const changes = diffFields(
+      { customField: 'a' },
+      { customField: 'b' },
+      { secrets: ['customField'] },
+    )
+    expect(changes).toEqual([{ kind: 'secret', label: 'customField', path: 'customField' }])
+  })
+
+  it('records a secret key detected by word, such as verificationCode', () => {
+    const changes = diffFields({ verificationCode: '123456' }, { verificationCode: '654321' })
+    expect(changes).toEqual([
+      { kind: 'secret', label: 'verificationCode', path: 'verificationCode' },
+    ])
+    expect(JSON.stringify(changes)).not.toMatch(/123456|654321/)
   })
 
   it('does not count nested secrets as a difference or store them', () => {
     expect(diffFields({ meta: { a: 1, hash: 'h1' } }, { meta: { a: 1, hash: 'h2' } })).toEqual([])
     const changes = diffFields({ meta: { a: 1, hash: 'h1' } }, { meta: { a: 2, hash: 'h2' } })
+    expect(changes).toEqual([
+      {
+        after: { a: 2, hash: SECRET_MASK },
+        before: { a: 1, hash: SECRET_MASK },
+        kind: 'field',
+        label: 'meta',
+        path: 'meta',
+      },
+    ])
     expect(JSON.stringify(changes)).not.toMatch(/h1|h2/)
   })
 
@@ -126,17 +162,113 @@ describe('clip', () => {
   })
 })
 
+describe('isSecretKey', () => {
+  it('uses the exact default keys and exact extra names', () => {
+    for (const key of SECRET_KEYS) {
+      expect(isSecretKey(key)).toBe(true)
+    }
+    expect(isSecretKey('customField', ['customField'])).toBe(true)
+    expect(isSecretKey('customfield', ['customField'])).toBe(false)
+    expect(SECRET_KEYS).toHaveLength(12)
+  })
+
+  it.each([
+    'password',
+    'userPassword',
+    'passcode',
+    'passphrase',
+    'twoFactorSecret',
+    'otp',
+    'totp',
+    'hotp',
+    'token',
+    'apiToken',
+    'accessToken',
+    'refresh_token',
+    'client-secret',
+    'pin',
+    'pinNumber',
+    'mfaSecret',
+  ])('detects the secret word in %s', (key) => {
+    expect(isSecretKey(key)).toBe(true)
+  })
+
+  it.each([
+    'verificationCode',
+    'backupCodes',
+    'otpCode',
+    'authCode',
+    'mfaCode',
+    'recoveryCode',
+    'resetCode',
+    'securityCode',
+    'confirmationCode',
+    'oneTimeCode',
+  ])('detects the qualified code word in %s', (key) => {
+    expect(isSecretKey(key)).toBe(true)
+  })
+
+  it.each([
+    'postalCode',
+    'countryCode',
+    'code',
+    'zipcode',
+    'barCode',
+    'footprint',
+    'spinner',
+    'tokenizer',
+  ])('does not falsely match %s', (key) => {
+    expect(isSecretKey(key)).toBe(false)
+  })
+})
+
 describe('redactSecrets', () => {
-  it('strips nested secrets without mutating the input', () => {
-    const input = { data: { user: { name: 'n', password: 'p' } }, list: [{ ok: 1, salt: 's' }] }
+  it('masks nested secrets with SECRET_MASK without mutating the input', () => {
+    const input = {
+      data: { user: { name: 'n', password: 'p' } },
+      list: [{ ok: 1, otpCode: '123456', salt: 's' }],
+    }
     const copy = JSON.parse(JSON.stringify(input))
     const out = redactSecrets(input)
-    expect(out).toEqual({ data: { user: { name: 'n' } }, list: [{ ok: 1 }] })
+    expect(out).toEqual({
+      data: { user: { name: 'n', password: SECRET_MASK } },
+      list: [{ ok: 1, otpCode: SECRET_MASK, salt: SECRET_MASK }],
+    })
     expect(input).toEqual(copy)
   })
 
-  it('honours extra secrets and exposes the 12 default keys', () => {
-    expect(redactSecrets({ a: 1, token: 't' }, ['token'])).toEqual({ a: 1 })
-    expect(SECRET_KEYS).toHaveLength(12)
+  it('leaves null, undefined and empty string secret values as they are', () => {
+    expect(
+      redactSecrets({
+        empty: '',
+        nothing: null,
+        password: '',
+        salt: null,
+        token: undefined,
+      }),
+    ).toEqual({ empty: '', nothing: null, password: '', salt: null, token: undefined })
+  })
+
+  it('masks whole non-string secret values and values at any depth', () => {
+    expect(
+      redactSecrets({
+        nested: [{ sessions: [{ id: 's1' }] }],
+        otp: 123456,
+        twoFactorSecret: { a: 1 },
+      }),
+    ).toEqual({
+      nested: [{ sessions: SECRET_MASK }],
+      otp: SECRET_MASK,
+      twoFactorSecret: SECRET_MASK,
+    })
+  })
+
+  it('honours extra secret keys and uses eight asterisks', () => {
+    expect(redactSecrets({ a: 1, customField: 't' }, ['customField'])).toEqual({
+      a: 1,
+      customField: SECRET_MASK,
+    })
+    expect(SECRET_MASK).toBe('********')
+    expect(SECRET_MASK).toHaveLength(8)
   })
 })

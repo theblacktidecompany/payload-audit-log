@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { AuditEntry } from './types.js'
 
-import { auditLogPlugin, writeAuditEvent } from './index.js'
+import { auditLogPlugin, SECRET_MASK, writeAuditEvent } from './index.js'
 
 const read = () => true
 
@@ -255,15 +255,15 @@ describe('afterChange', () => {
     const changes = create.mock.calls[0][0].data.changes
     expect(changes).toHaveLength(2)
     expect(changes[0]).toEqual({
-      after: { meta: {}, text: 'new' },
-      before: { meta: {}, text: 'old' },
+      after: { meta: { salt: SECRET_MASK }, password: SECRET_MASK, text: 'new' },
+      before: { meta: { salt: SECRET_MASK }, password: SECRET_MASK, text: 'old' },
       kind: 'field',
       label: 'Note',
       path: 'note',
     })
     expect(changes[1]).toMatchObject({
-      after: { text: 'b' },
-      before: { text: 'a' },
+      after: { apiKey: SECRET_MASK, text: 'b' },
+      before: { apiKey: SECRET_MASK, text: 'a' },
       kind: 'block',
     })
     const text = JSON.stringify(changes)
@@ -495,7 +495,7 @@ describe('afterError', () => {
     expect(entry.actorType).toBe('system')
     expect(text).toContain('a@b.co')
     expect(text).not.toContain('hunter2-secret')
-    expect(entry.error.message).toContain('[redacted]')
+    expect(entry.error.message).toContain(SECRET_MASK)
     expect('req' in create.mock.calls[0][0]).toBe(false)
   })
 
@@ -517,7 +517,32 @@ describe('afterError', () => {
     const text = JSON.stringify(create.mock.calls[0][0].data)
     expect(text).not.toContain('Pa55word!x')
     expect(text).not.toContain('zz-9911')
-    expect(text).toContain('[redacted]')
+    expect(text).toContain(SECRET_MASK)
+  })
+
+  it('masks OTP, code and secret word values echoed in an error', async () => {
+    const { create } = await runError(
+      {
+        data: {
+          backupCodes: ['backup-one', 'backup-two'],
+          password: 'Password-1',
+          twoFactorSecret: 'Secret-2',
+          verificationCode: '123456',
+        },
+        method: 'PATCH',
+        url: 'http://h/api/posts/1',
+      },
+      withStatus(
+        'Invalid values: Password-1, Secret-2, 123456, backup-one, backup-two',
+        400,
+        'ValidationError',
+      ),
+    )
+    const text = JSON.stringify(create.mock.calls[0][0].data)
+    for (const secret of ['Password-1', 'Secret-2', '123456', 'backup-one', 'backup-two']) {
+      expect(text).not.toContain(secret)
+    }
+    expect(text).toContain(SECRET_MASK)
   })
 
   it.each([

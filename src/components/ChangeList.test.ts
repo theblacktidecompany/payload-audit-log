@@ -4,9 +4,17 @@ import { describe, expect, it } from 'vitest'
 
 import type { Change } from '../types.js'
 
+import { SECRET_MASK } from '../changes.js'
 import { ChangeList } from './ChangeList.js'
 
 describe('ChangeList', () => {
+  it('renders a secret change as masked before and after values', () => {
+    const changes = [{ kind: 'secret', label: 'Password', path: 'password' }] as Change[]
+    const html = renderToStaticMarkup(createElement(ChangeList, { changes }))
+    expect(html).toContain(`Password: ${SECRET_MASK} → ${SECRET_MASK}`)
+    expect(html).not.toContain('changed')
+  })
+
   it('renders a safe fallback line for a block change without a box', () => {
     const malformed = [
       { blockId: 'b1', blockType: 'text', group: null, kind: 'block', op: 'edited' },

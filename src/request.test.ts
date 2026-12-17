@@ -2,6 +2,7 @@ import type { PayloadRequest } from 'payload'
 
 import { describe, expect, it } from 'vitest'
 
+import { SECRET_MASK } from './changes.js'
 import {
   actorOf,
   contextOf,
@@ -106,12 +107,12 @@ describe('sanitizeRequestPath', () => {
   })
 
   it('redacts the segment after reset and verify in paths and referers', () => {
-    expect(sanitizeRequestPath('/admin/reset/abc123?x=1#frag')).toBe('/admin/reset/[redacted]')
+    expect(sanitizeRequestPath('/admin/reset/abc123?x=1#frag')).toBe(`/admin/reset/${SECRET_MASK}`)
     expect(sanitizeRequestPath('/api/users/verify/def456?token=1')).toBe(
-      '/api/users/verify/[redacted]',
+      `/api/users/verify/${SECRET_MASK}`,
     )
     expect(sanitizeRequestPath('http://localhost:3000/admin/reset/tok-9?x=1#frag')).toBe(
-      'http://localhost:3000/admin/reset/[redacted]',
+      `http://localhost:3000/admin/reset/${SECRET_MASK}`,
     )
   })
 
@@ -239,8 +240,8 @@ describe('requestInfoOf', () => {
       }),
       200,
     )
-    expect(info.headers.referer).toBe('http://localhost:3000/admin/reset/[redacted]')
-    expect(info.path).toBe('/api/users/verify/[redacted]')
+    expect(info.headers.referer).toBe(`http://localhost:3000/admin/reset/${SECRET_MASK}`)
+    expect(info.path).toBe(`/api/users/verify/${SECRET_MASK}`)
     expect(JSON.stringify(info)).not.toContain(token)
   })
 
