@@ -7,7 +7,20 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { createRequest } from './helpers/createRequest.js'
 import { stopTestDb } from './payload.config.js'
 
-type Entry = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+interface Entry {
+  action: string
+  actor: Record<string, unknown>
+  changes: Record<string, unknown>[]
+  error: null | { message?: string }
+  id: number | string
+  request: Record<string, unknown>
+  requestId: string
+  result: string
+}
+
+interface HistoryBody {
+  docs: Entry[]
+}
 
 let payload: Payload
 let counter = 0
@@ -18,12 +31,12 @@ const entriesFor = async (id: number | string, resourceType = 'posts'): Promise<
   const { docs } = await payload.find({
     collection: 'audit-events',
     limit: 100,
-    sort: 'createdAt',
+    sort: ['createdAt', 'id'],
     where: {
       and: [{ resourceType: { equals: resourceType } }, { resourceId: { equals: String(id) } }],
     },
   })
-  return docs as Entry[]
+  return docs as unknown as Entry[]
 }
 
 const signedInUser = async () => {
@@ -117,28 +130,39 @@ describe('audit entries from the local API', () => {
       data: { _status: 'published', title: unique('json') },
     })
     const [entry] = await entriesFor(post.id)
-    const found = (await payload.findByID({ id: entry.id, collection: 'audit-events' })) as Entry
+    const found = (await payload.findByID({
+      id: entry.id,
+      collection: 'audit-events',
+    })) as unknown as Entry
     expect(Array.isArray(found.changes)).toBe(true)
     expect(found.actor).toMatchObject({ type: 'system' })
     expect(found.request).toBeTypeOf('object')
   })
 })
 
-const patch = (id: number | string, title: string) =>
-  handleEndpoints({
+const patch = async (id: number | string, title: string) => {
+  const email = `${unique('w')}@example.com`
+  await payload.create({ collection: 'users', data: { email, password: 'test-password' } })
+  const { token } = await payload.login({
+    collection: 'users',
+    data: { email, password: 'test-password' },
+  })
+  expect(token).toBeTruthy()
+  return handleEndpoints({
     config: payload.config,
     request: new Request(`http://localhost:3000/api/posts/${id}`, {
       body: JSON.stringify({ title }),
-      headers: { 'Content-Type': 'application/json' },
+      headers: { Authorization: `JWT ${token}`, 'Content-Type': 'application/json' },
       method: 'PATCH',
     }),
   })
+}
 
 describe('a save that fails over REST', () => {
   test.each([
     ['boom', 'a beforeChange hook throws'],
     ['boom-late', 'an afterChange hook throws after the audit entry is written'],
-  ])('title %s (%s) leaves no success entry and one refused or failed entry', async (title) => {
+  ])('title %s (%s) rolls back and leaves one failed entry', async (title) => {
     const post = await payload.create({
       collection: 'posts',
       data: { _status: 'published', title: unique('ok') },
@@ -147,12 +171,18 @@ describe('a save that fails over REST', () => {
     expect(before).toHaveLength(1)
 
     const response = await patch(post.id, title)
-    expect(response.status).toBeGreaterThanOrEqual(400)
+    // Not 401 or 403: the request is signed in and reaches the throwing hook.
+    expect(response.status).toBe(500)
 
     const fresh = (await entriesFor(post.id)).slice(before.length)
     expect(fresh.filter((e) => e.result === 'success')).toHaveLength(0)
-    expect(fresh.filter((e) => e.result === 'refused' || e.result === 'failed')).toHaveLength(1)
+    expect(fresh).toHaveLength(1)
+    expect(fresh[0].result).toBe('failed')
+    expect(fresh[0].error?.message).toContain(title)
     expect(fresh[0].request).toMatchObject({ method: 'PATCH' })
+
+    const stored = await payload.findByID({ id: post.id, collection: 'posts' })
+    expect(stored.title).not.toBe(title)
   })
 })
 
@@ -174,9 +204,9 @@ describe('GET /api/audit-events/history/:resource/:id', () => {
     req.user = user
     req.routeParams = { id: String(post.id), resource: 'posts' }
     const response = await handler!.handler(req)
-    const body = (await response.json()) as Entry
+    const body = (await response.json()) as HistoryBody
     expect(response.status).toBe(200)
-    expect(body.docs.map((d: Entry) => d.action)).toEqual(['published', 'created'])
+    expect(body.docs.map((d) => d.action)).toEqual(['published', 'created'])
   })
 
   test('is 404 without a signed-in user', async () => {

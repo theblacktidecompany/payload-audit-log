@@ -55,7 +55,9 @@ const buildDatabase = async (): Promise<Config['db']> => {
   if (process.env.VITEST) {
     fs.rmSync(dbFile, { force: true })
   }
-  return sqliteAdapter({ client: { url: `file:${dbFile}` } })
+  // Payload's SQLite adapter runs without transactions unless `transactionOptions` is set, and
+  // then a failed save keeps its audit entry. Apps on SQLite must set it.
+  return sqliteAdapter({ client: { url: `file:${dbFile}` }, transactionOptions: {} })
 }
 
 const buildDevConfig = async () => {
