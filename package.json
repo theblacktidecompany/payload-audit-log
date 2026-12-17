@@ -25,7 +25,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "bun run copyfiles && bun run build:types && bun run build:swc",
+    "build": "bun run clean && bun run copyfiles && bun run build:types && bun run build:swc",
     "build:swc": "swc ./src -d ./dist --config-file .swcrc --strip-leading-paths",
     "build:types": "tsc --outDir dist --rootDir ./src",
     "clean": "rimraf {dist,*.tsbuildinfo}",
@@ -85,7 +85,9 @@
     "vitest": "4.0.18"
   },
   "peerDependencies": {
-    "payload": "^3.90.0"
+    "@payloadcms/ui": "^3.90.0",
+    "payload": "^3.90.0",
+    "react": "^19.0.0"
   },
   "engines": {
     "node": "^22.23.5 || ^24.22.3 || >=26.13.1"

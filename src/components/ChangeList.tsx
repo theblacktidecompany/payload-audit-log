@@ -49,8 +49,21 @@ const OPS = {
 } as const
 
 function blockText(change: Extract<Change, { kind: 'block' }>): string {
-  const group = change.group ? `, ${change.group.name} ${change.group.index}` : ''
-  return `${change.box.number} ${change.box.label}${group}: ${OPS[change.op]} ${change.blockType}`
+  const box = change.box as { label?: unknown; number?: unknown } | null | undefined
+  const boxLabel =
+    box && typeof box === 'object'
+      ? [box.number, box.label]
+          .filter((part): part is string => typeof part === 'string' && part.length > 0)
+          .join(' ')
+      : ''
+  const heading = boxLabel || 'Block'
+  const group =
+    change.group && typeof change.group === 'object' && typeof change.group.name === 'string'
+      ? `, ${change.group.name} ${String(change.group.index)}`
+      : ''
+  const op = OPS[change.op] ?? 'changed'
+  const type = typeof change.blockType === 'string' && change.blockType ? change.blockType : 'block'
+  return `${heading}${group}: ${op} ${type}`
 }
 
 function Item({ change }: { change: Change }) {
