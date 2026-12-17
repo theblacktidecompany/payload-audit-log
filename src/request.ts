@@ -17,6 +17,32 @@ const MAX_ID_CHARS = 255
 
 const str = (value: unknown): null | string => (typeof value === 'string' ? value : null)
 
+const capped = (value: null | string | undefined): null | string =>
+  value === null || value === undefined ? null : value.slice(0, MAX_HEADER_CHARS)
+
+/** Strip query and fragment, and redact reset and verify tokens from a stored path or referer. */
+export function sanitizeRequestPath(value: string): string {
+  const cut = value.search(/[?#]/)
+  const clean = cut === -1 ? value : value.slice(0, cut)
+  if (!clean) {
+    return clean
+  }
+  const origin = /^[a-z][a-z\d+\-.]*:\/\/[^/]*/i.exec(clean)?.[0] ?? ''
+  const pathname = origin ? clean.slice(origin.length) || '/' : clean
+  const segments = pathname.split('/')
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const segment = segments[index]
+    if (segment !== 'reset' && segment !== 'verify') {
+      continue
+    }
+    const next = segments[index + 1]
+    if (next && next !== '[redacted]') {
+      segments[index + 1] = '[redacted]'
+    }
+  }
+  return `${origin}${segments.join('/')}`
+}
+
 const rolesOf = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
     return []
@@ -65,7 +91,9 @@ export function actorOf(
   }
   const collection = str(user.collection)
   const name = str(user.name) ?? str(user.title)
-  const isKey = collection !== null && options.apiKeyCollections.includes(collection)
+  const isKey =
+    str(user._strategy) === 'api-key' ||
+    (collection !== null && options.apiKeyCollections.includes(collection))
   return {
     id: typeof user.id === 'string' || typeof user.id === 'number' ? String(user.id) : null,
     name,
@@ -121,22 +149,24 @@ export function requestInfoOf(req: PayloadRequest, status: null | number): Reque
   for (const name of HEADER_ALLOW_LIST) {
     const value = req.headers?.get(name)
     if (value !== null && value !== undefined) {
-      headers[name] = value.slice(0, MAX_HEADER_CHARS)
+      const safe = name === 'referer' ? sanitizeRequestPath(value) : value
+      headers[name] = safe.slice(0, MAX_HEADER_CHARS)
     }
   }
   const forwarded = req.headers?.get('x-forwarded-for')
   const last = forwarded?.split(',').pop()?.trim().slice(0, MAX_ID_CHARS)
+  const rawPath = pathOf(req)
   return {
     id: requestIdOf(req),
     headers,
     ip: last || null,
     location: {
-      city: req.headers?.get('cloudfront-viewer-city') ?? null,
-      country: req.headers?.get('cloudfront-viewer-country') ?? null,
+      city: capped(req.headers?.get('cloudfront-viewer-city')),
+      country: capped(req.headers?.get('cloudfront-viewer-country')),
     },
     method: req.method ?? null,
-    path: pathOf(req),
+    path: rawPath === null ? null : sanitizeRequestPath(rawPath),
     status,
-    userAgent: req.headers?.get('user-agent') ?? null,
+    userAgent: capped(req.headers?.get('user-agent')),
   }
 }

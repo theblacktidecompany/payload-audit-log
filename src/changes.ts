@@ -76,7 +76,7 @@ const isEmpty = (value: unknown): boolean =>
     Object.keys(value).length === 0)
 
 const fingerprint = (value: unknown, secrets: readonly string[]): string | undefined =>
-  JSON.stringify(redactSecrets(value, secrets))
+  JSON.stringify(redactSecrets(value === undefined ? null : value, secrets))
 
 export function diffFields(
   before: null | Record<string, unknown>,

@@ -3,7 +3,7 @@ import type { PayloadRequest } from 'payload'
 import { describe, expect, it, vi } from 'vitest'
 
 import { auditEventsCollection } from './collection.js'
-import { exportEndpoint, historyEndpoint } from './endpoints.js'
+import { EXPORT_SELECT, exportEndpoint, historyEndpoint } from './endpoints.js'
 
 interface FakeOptions {
   find?: ReturnType<typeof vi.fn>
@@ -70,6 +70,17 @@ describe('history endpoint', () => {
     expect(find).not.toHaveBeenCalled()
   })
 
+  it('404s for a user with the Payload api-key strategy', async () => {
+    const { find, findByID, req } = makeReq({
+      user: { id: 'u1', _strategy: 'api-key', collection: 'users' },
+    })
+    const res = await handler(req)
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual(NOT_FOUND)
+    expect(findByID).not.toHaveBeenCalled()
+    expect(find).not.toHaveBeenCalled()
+  })
+
   it('404s when the user cannot read the record, without leaking the error', async () => {
     const findByID = vi.fn().mockRejectedValue(new Error('secret-detail Forbidden'))
     const { find, req } = makeReq({ findByID })
@@ -106,7 +117,7 @@ describe('history endpoint', () => {
       limit: 5,
       overrideAccess: true,
       page: 2,
-      sort: '-createdAt',
+      sort: ['-createdAt', '-id'],
       where: {
         and: [{ resourceType: { equals: 'posts' } }, { resourceId: { equals: '1' } }],
       },
@@ -144,8 +155,17 @@ describe('history endpoint', () => {
 })
 
 describe('export endpoint', () => {
-  const run = async (docs: Record<string, unknown>[], query?: Record<string, unknown>) => {
-    const find = vi.fn().mockResolvedValue({ docs })
+  const run = async (
+    docs: Record<string, unknown>[],
+    query?: Record<string, unknown>,
+    totalDocs = docs.length,
+  ) => {
+    const find = vi.fn().mockImplementation((args: { limit?: number; page?: number }) => {
+      const limit = args.limit ?? 1000
+      const page = args.page ?? 1
+      const start = (page - 1) * limit
+      return Promise.resolve({ docs: docs.slice(start, start + limit), totalDocs })
+    })
     const { req } = makeReq({ find, query })
     const res = await exportEndpoint(options).handler(req)
     return { find, req, res, text: await res.text() }
@@ -202,19 +222,41 @@ describe('export endpoint', () => {
     )
   })
 
-  it('queries with the caller access and the where from the query', async () => {
+  it('queries with the caller access, select, 1000-row pages and the where from the query', async () => {
     const where = { action: { equals: 'login' } }
     const { find, req } = await run([], { where })
     expect(find).toHaveBeenCalledWith({
       collection: 'audit-events',
       depth: 0,
-      limit: 50_001,
+      limit: 1000,
       overrideAccess: false,
       page: 1,
       req,
+      select: EXPORT_SELECT,
       sort: '-createdAt',
       where,
     })
+    expect(EXPORT_SELECT).toEqual({
+      action: true,
+      actorEmail: true,
+      actorType: true,
+      context: true,
+      createdAt: true,
+      request: true,
+      requestId: true,
+      resourceKey: true,
+      resourceTitle: true,
+      resourceType: true,
+      result: true,
+    })
+  })
+
+  it('reads following pages until the end', async () => {
+    const docs = Array.from({ length: 1500 }, (_, i) => ({ requestId: `r${i}` }))
+    const { find, text } = await run(docs)
+    expect(find).toHaveBeenCalledTimes(2)
+    expect(find.mock.calls[1][0].page).toBe(2)
+    expect(text).toContain('r1499')
   })
 
   it('ignores a where that is not an object', async () => {
@@ -247,7 +289,9 @@ describe('export endpoint', () => {
 
   it('truncates above 50,000 rows and sets X-Truncated', async () => {
     const docs = Array.from({ length: 50_001 }, (_, i) => ({ requestId: `r${i}` }))
-    const { res, text } = await run(docs)
+    const { find, res, text } = await run(docs)
+    expect(find).toHaveBeenCalledTimes(50)
+    expect(find.mock.calls.every((call) => call[0].limit === 1000)).toBe(true)
     expect(res.headers.get('X-Truncated')).toBe('true')
     expect(text.split('\r\n')).toHaveLength(50_002)
     expect(text).not.toContain('r50000')

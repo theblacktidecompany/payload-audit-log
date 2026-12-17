@@ -1,10 +1,11 @@
 import type { CollectionConfig, Config, Payload, PayloadRequest } from 'payload'
 
-import type { WriteFacts } from './classify.js'
+import type { Intent } from './intent.js'
 import type { Action, Actor, AuditEntry, Change, Result } from './types.js'
 
-import { diffFields, SECRET_KEYS } from './changes.js'
+import { diffFields, redactSecrets, SECRET_KEYS } from './changes.js'
 import { classifyWrite, stateOf } from './classify.js'
+import { intentOf, popIntent, pushIntent } from './intent.js'
 import { actorOf, contextOf, requestInfoOf } from './request.js'
 import { DEFAULT_SLUG } from './types.js'
 
@@ -14,9 +15,9 @@ type AfterChangeHook = NonNullable<CollectionHooks['afterChange']>[number]
 type AfterDeleteHook = NonNullable<CollectionHooks['afterDelete']>[number]
 type AfterLoginHook = NonNullable<CollectionHooks['afterLogin']>[number]
 type AfterLogoutHook = NonNullable<CollectionHooks['afterLogout']>[number]
+type AfterOperationHook = NonNullable<CollectionHooks['afterOperation']>[number]
 type BeforeOperationHook = NonNullable<CollectionHooks['beforeOperation']>[number]
 type AfterErrorHook = NonNullable<NonNullable<Config['hooks']>['afterError']>[number]
-type Intent = WriteFacts['intent']
 
 export interface HookOptions {
   apiKeyCollections: string[]
@@ -31,7 +32,8 @@ export interface HookOptions {
   versionField: null | string
 }
 
-const NO_INTENT: Intent = { draft: false, restoreVersion: false, unpublish: false }
+const MAX_ERROR_MESSAGE_CHARS = 1000
+const GENERIC_DATABASE_ERROR = 'Database query failed.'
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const REFUSED_STATUSES = new Set([400, 401, 403, 423])
 const AUTH_OPERATION_SEGMENTS = new Set([
@@ -44,6 +46,14 @@ const AUTH_OPERATION_SEGMENTS = new Set([
   'reset-password',
   'unlock',
   'verify',
+])
+const SKIPPED_AUTH_OPERATIONS = new Set([
+  'first-register',
+  'forgot-password',
+  'logout',
+  'refresh-token',
+  'reset-password',
+  'unlock',
 ])
 
 export async function writeAuditEvent(
@@ -89,18 +99,83 @@ function titleOf(doc: Doc, collection: string, options: HookOptions): null | str
   return str(doc.title) ?? str(doc.name) ?? str(doc.email) ?? str(doc.filename)
 }
 
-function intentOf(req: PayloadRequest): Intent {
-  const intent = req.context?.auditIntent as Intent | undefined
-  return intent ?? NO_INTENT
-}
-
 function hasDrafts(collection: { versions?: unknown }): boolean {
   const versions = collection.versions as { drafts?: unknown } | false | undefined
   return Boolean(versions && versions.drafts)
 }
 
+function isSecretPath(path: string, secrets: Set<string>): boolean {
+  return path
+    .split('.')
+    .map((segment) => segment.replace(/\[\d+\]/g, ''))
+    .some((segment) => secrets.has(segment))
+}
+
+function prepareDescribedChanges(changes: Change[], secretFields: string[]): Change[] {
+  const secrets = new Set<string>([...SECRET_KEYS, ...secretFields])
+  const out: Change[] = []
+  for (const change of changes) {
+    if (change.kind === 'field') {
+      if (isSecretPath(change.path, secrets)) {
+        continue
+      }
+      out.push({
+        ...change,
+        after: redactSecrets(change.after, secretFields),
+        before: redactSecrets(change.before, secretFields),
+      })
+    } else if (change.kind === 'block') {
+      const next = { ...change }
+      if ('after' in change) {
+        next.after = redactSecrets(change.after, secretFields)
+      }
+      if ('before' in change) {
+        next.before = redactSecrets(change.before, secretFields)
+      }
+      out.push(next)
+    } else {
+      out.push(change)
+    }
+  }
+  return out
+}
+
+function databaseErrorMessage(error: Error): string {
+  const candidate = error as unknown as {
+    cause?: unknown
+    message?: unknown
+    params?: unknown
+    query?: unknown
+  }
+  const message = typeof candidate.message === 'string' ? candidate.message : ''
+  const isQueryError =
+    'query' in candidate || 'params' in candidate || message.startsWith('Failed query:')
+  if (!isQueryError) {
+    return message
+  }
+  const cause = candidate.cause
+  if (cause !== null && typeof cause === 'object') {
+    const causeMessage = (cause as { message?: unknown }).message
+    if (typeof causeMessage === 'string' && causeMessage) {
+      return causeMessage
+    }
+  }
+  return GENERIC_DATABASE_ERROR
+}
+
+function pathSegmentsOf(req: PayloadRequest, pathname: string): string[] {
+  const configured = req.payload?.config?.routes?.api ?? '/api'
+  const withSlash = configured.startsWith('/') ? configured : `/${configured}`
+  const prefix = withSlash.replace(/\/+$/, '')
+  let relative = pathname
+  if (prefix && (pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+    relative = pathname.slice(prefix.length)
+  }
+  return relative.split('/').filter(Boolean)
+}
+
 export function intentHook(): BeforeOperationHook {
-  return ({ args, operation, req }) => {
+  return ({ args, collection, operation, req }) => {
     try {
       const flags = args as unknown as { draft?: unknown; unpublishAllLocales?: unknown }
       const intent: Intent = {
@@ -108,14 +183,22 @@ export function intentHook(): BeforeOperationHook {
         restoreVersion: operation === 'restoreVersion',
         unpublish: flags.unpublishAllLocales === true,
       }
-      if (!req.context) {
-        req.context = {}
-      }
-      req.context.auditIntent = intent
+      pushIntent(req, { collection: collection.slug, intent, operation })
     } catch {
       // stamping is best effort
     }
     return args as never
+  }
+}
+
+export function afterOperationHook(): AfterOperationHook {
+  return ({ collection, req, result }) => {
+    try {
+      popIntent(req, collection.slug)
+    } catch {
+      // popping is best effort
+    }
+    return result
   }
 }
 
@@ -134,17 +217,18 @@ export function afterChangeHook(options: HookOptions): AfterChangeHook {
       const action = classifyWrite({
         doc: after,
         hasDrafts: hasDrafts(collection),
-        intent: intentOf(req),
+        intent: intentOf(req, slug),
         operation,
         previous,
       })
-      const changes =
-        options.describe?.({ after, before: previous, collection: slug }) ??
-        diffFields(previous, after, {
-          ignore: options.versionField ? [options.versionField] : [],
-          labels: labelsOf(collection),
-          secrets: options.secretFields,
-        })
+      const described = options.describe?.({ after, before: previous, collection: slug })
+      const changes = described
+        ? prepareDescribedChanges(described, options.secretFields)
+        : diffFields(previous, after, {
+            ignore: options.versionField ? [options.versionField] : [],
+            labels: labelsOf(collection),
+            secrets: options.secretFields,
+          })
       await writeAuditEvent(
         req.payload,
         {
@@ -329,16 +413,23 @@ export function afterErrorHook(options: HookOptions): AfterErrorHook {
       } catch {
         pathname = ''
       }
-      const segments = pathname.split('/').filter(Boolean)
+      const segments = pathSegmentsOf(req, pathname)
       const at = segments.indexOf(slug)
       const next = at >= 0 ? (segments[at + 1] ?? null) : null
+      if (
+        options.authCollections.includes(slug) &&
+        next !== null &&
+        SKIPPED_AUTH_OPERATIONS.has(next)
+      ) {
+        return
+      }
       const isAuthOp = next !== null && AUTH_OPERATION_SEGMENTS.has(next)
       const resourceId = next !== null && !isAuthOp ? decodeURIComponent(next) : null
 
       let action: Action
       let actor: Actor
       const system = actorOf({} as PayloadRequest, { apiKeyCollections: [] })
-      if (options.authCollections.includes(slug) && pathname.endsWith('/login')) {
+      if (options.authCollections.includes(slug) && next === 'login') {
         action = 'login_failed'
         actor = { ...system, email: str(data.email) }
       } else {
@@ -351,7 +442,7 @@ export function afterErrorHook(options: HookOptions): AfterErrorHook {
           action = classifyWrite({
             doc: data,
             hasDrafts: hasDrafts(collection),
-            intent: intentOf(req),
+            intent: intentOf(req, slug),
             operation: 'update',
             previous: null,
           })
@@ -359,6 +450,7 @@ export function afterErrorHook(options: HookOptions): AfterErrorHook {
       }
 
       const values = secretValues(data, secrets)
+      const rawMessage = databaseErrorMessage(error)
       await writeAuditEvent(
         req.payload,
         {
@@ -368,7 +460,7 @@ export function afterErrorHook(options: HookOptions): AfterErrorHook {
           context: contextOf(req, { apiPrefix: options.apiPrefix }),
           error: {
             name: redactText(error.name, values),
-            message: redactText(error.message, values),
+            message: redactText(rawMessage, values).slice(0, MAX_ERROR_MESSAGE_CHARS),
             status,
           },
           request: requestInfoOf(req, status),

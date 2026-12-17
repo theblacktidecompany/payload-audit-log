@@ -40,14 +40,16 @@ const build = (
 
 const reqOf = (
   payload: unknown,
-  o: { data?: unknown; method?: string; url?: string; user?: unknown } = {},
+  o: { data?: unknown; method?: string; routesApi?: string; url?: string; user?: unknown } = {},
 ): PayloadRequest =>
   ({
     context: {},
     data: o.data,
     headers: new Headers(),
     method: o.method,
-    payload,
+    payload: o.routesApi
+      ? { ...(payload as Record<string, unknown>), config: { routes: { api: o.routesApi } } }
+      : payload,
     payloadAPI: 'REST',
     url: o.url,
     user: o.user,
@@ -80,30 +82,52 @@ describe('plugin config', () => {
     expect(find('trail').admin?.useAsTitle).toBe('resourceTitle')
   })
 
-  it('puts beforeOperation first, ahead of app hooks', () => {
+  it('puts beforeOperation first, ahead of app hooks, and appends afterOperation', () => {
     const appHook = vi.fn()
+    const afterHook = vi.fn()
     const config = baseConfig()
-    config.collections![0].hooks = { beforeOperation: [appHook] }
+    config.collections![0].hooks = { afterOperation: [afterHook], beforeOperation: [appHook] }
     const { find } = build({}, config)
     const hooks = find('posts').hooks!.beforeOperation!
     expect(hooks).toHaveLength(2)
     expect(hooks[1]).toBe(appHook)
+    const afterHooks = find('posts').hooks!.afterOperation!
+    expect(afterHooks).toHaveLength(2)
+    expect(afterHooks[0]).toBe(afterHook)
   })
 
-  it('stamps the intent and returns args unchanged', async () => {
+  it('pushes intent entries per collection and pops the matching entry', async () => {
     const { find } = build()
-    const hook = find('posts').hooks!.beforeOperation![0] as unknown as Hook
+    const before = find('posts').hooks!.beforeOperation![0] as unknown as Hook
+    const after = find('posts').hooks!.afterOperation![0] as unknown as Hook
+    const afterUsers = find('users').hooks!.afterOperation![0] as unknown as Hook
     const req = reqOf({})
     const args = { draft: true, unpublishAllLocales: true }
-    const result = await hook({ args, operation: 'updateByID', req })
+    const result = await before({ args, collection: { slug: 'posts' }, operation: 'update', req })
     expect(result).toBe(args)
-    expect(req.context.auditIntent).toEqual({ draft: true, restoreVersion: false, unpublish: true })
-    await hook({ args: {}, operation: 'restoreVersion', req })
-    expect(req.context.auditIntent).toEqual({
-      draft: false,
-      restoreVersion: true,
-      unpublish: false,
-    })
+    await before({ args: {}, collection: { slug: 'users' }, operation: 'updateByID', req })
+    await before({ args: {}, collection: { slug: 'posts' }, operation: 'restoreVersion', req })
+    expect(req.context.auditIntentStack).toEqual([
+      {
+        collection: 'posts',
+        intent: { draft: true, restoreVersion: false, unpublish: true },
+        operation: 'update',
+      },
+      {
+        collection: 'users',
+        intent: { draft: false, restoreVersion: false, unpublish: false },
+        operation: 'updateByID',
+      },
+      {
+        collection: 'posts',
+        intent: { draft: false, restoreVersion: true, unpublish: false },
+        operation: 'restoreVersion',
+      },
+    ])
+    await afterUsers({ args: {}, collection: { slug: 'users' }, operation: 'updateByID', req })
+    await after({ args: {}, collection: { slug: 'posts' }, operation: 'restoreVersion', req })
+    await after({ args, collection: { slug: 'posts' }, operation: 'updateByID', req })
+    expect(req.context.auditIntentStack).toEqual([])
   })
 
   it('registers the list view and History tab, and omits them when off', () => {
@@ -200,6 +224,79 @@ describe('afterChange', () => {
     )
     expect(create.mock.calls[0][0].data.action).toBe('draft_saved')
     expect(create.mock.calls[0][0].data.state.before).toBeNull()
+  })
+
+  it('redacts describe output and drops field changes whose path is a secret', async () => {
+    const custom = [
+      { after: 'new-pass', before: 'old-pass', kind: 'field', label: 'Password', path: 'password' },
+      { after: '2', before: '1', kind: 'field', label: 'Pin', path: 'meta.pin' },
+      {
+        after: { meta: { salt: 's2' }, password: 'new-pass', text: 'new' },
+        before: { meta: { salt: 's1' }, password: 'old-pass', text: 'old' },
+        kind: 'field',
+        label: 'Note',
+        path: 'note',
+      },
+      {
+        after: { apiKey: 'k2', text: 'b' },
+        before: { apiKey: 'k1', text: 'a' },
+        blockId: 'b1',
+        blockType: 'text',
+        box: { key: 'k', label: 'Box', number: '1' },
+        group: null,
+        kind: 'block',
+        op: 'edited',
+      },
+    ]
+    const { create } = await run(
+      { describe: () => custom as never, secretFields: ['pin'] },
+      { doc: { id: 1, title: 'B' }, operation: 'update', previousDoc: { id: 1, title: 'A' } },
+    )
+    const changes = create.mock.calls[0][0].data.changes
+    expect(changes).toHaveLength(2)
+    expect(changes[0]).toEqual({
+      after: { meta: {}, text: 'new' },
+      before: { meta: {}, text: 'old' },
+      kind: 'field',
+      label: 'Note',
+      path: 'note',
+    })
+    expect(changes[1]).toMatchObject({
+      after: { text: 'b' },
+      before: { text: 'a' },
+      kind: 'block',
+    })
+    const text = JSON.stringify(changes)
+    expect(text).not.toContain('old-pass')
+    expect(text).not.toContain('new-pass')
+    expect(text).not.toContain('s1')
+    expect(text).not.toContain('k1')
+  })
+
+  it('uses the top matching intent stack entry for its collection', async () => {
+    const { find } = build()
+    const before = find('posts').hooks!.beforeOperation![0] as unknown as Hook
+    const after = find('posts').hooks!.afterOperation![0] as unknown as Hook
+    const usersBefore = find('users').hooks!.beforeOperation![0] as unknown as Hook
+    const { create, payload } = payloadOf()
+    const req = reqOf(payload)
+    await before({ args: {}, collection: { slug: 'posts' }, operation: 'restoreVersion', req })
+    await usersBefore({
+      args: { unpublishAllLocales: true },
+      collection: { slug: 'users' },
+      operation: 'update',
+      req,
+    })
+    const hook = find('posts').hooks!.afterChange![0] as unknown as Hook
+    await hook({
+      collection: postsCollection,
+      doc: { id: 1, _status: 'published', title: 'B' },
+      operation: 'update',
+      previousDoc: { id: 1, _status: 'published', title: 'A' },
+      req,
+    })
+    expect(create.mock.calls[0][0].data.action).toBe('version_restored')
+    await after({ args: {}, collection: { slug: 'posts' }, operation: 'restoreVersion', req })
   })
 
   it('uses describe when it returns a list and diffFields when undefined', async () => {
@@ -421,6 +518,68 @@ describe('afterError', () => {
     expect(text).not.toContain('Pa55word!x')
     expect(text).not.toContain('zz-9911')
     expect(text).toContain('[redacted]')
+  })
+
+  it.each([
+    'first-register',
+    'forgot-password',
+    'logout',
+    'refresh-token',
+    'reset-password',
+    'unlock',
+  ])('skips the auth operation %s', async (operation) => {
+    const { create } = await runError(
+      { method: 'POST', url: `http://h/api/users/${operation}` },
+      withStatus('nope', 400),
+      'users',
+    )
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('finds auth operations under a custom routes.api prefix', async () => {
+    const { create } = await runError(
+      { method: 'POST', routesApi: '/v1/cms-api', url: `http://h/v1/cms-api/users/login` },
+      withStatus('bad login', 401),
+      'users',
+    )
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      action: 'login_failed',
+      result: 'refused',
+    })
+  })
+
+  it('stores only the cause message for database query errors without params', async () => {
+    const hash = 'pbkdf2-sha256-v1:salt-hash-value'
+    const error = Object.assign(
+      new Error(`Failed query: insert into users ... params: ${hash}, more-secret`),
+      { cause: new Error('UNIQUE constraint failed: users.email'), params: [hash] },
+    )
+    const { create } = await runError(
+      { data: {}, method: 'PATCH', url: 'http://h/api/posts/1' },
+      error,
+    )
+    const stored = create.mock.calls[0][0].data.error
+    expect(stored.message).toBe('UNIQUE constraint failed: users.email')
+    expect(JSON.stringify(create.mock.calls[0][0].data)).not.toContain(hash)
+  })
+
+  it('uses the generic message for database query errors without a cause', async () => {
+    const { create } = await runError(
+      { data: {}, method: 'PATCH', url: 'http://h/api/posts/1' },
+      new Error('Failed query: update users set hash = ? params: abc, def'),
+    )
+    expect(create.mock.calls[0][0].data.error.message).toBe('Database query failed.')
+  })
+
+  it('caps stored error messages at 1000 characters after redaction', async () => {
+    const prefix = 'x'.repeat(1200) + 'secret-value'
+    const { create } = await runError(
+      { data: { password: 'secret-value' }, method: 'PATCH', url: 'http://h/api/posts/1' },
+      withStatus(prefix, 500),
+    )
+    const message = create.mock.calls[0][0].data.error.message
+    expect(message).toHaveLength(1000)
   })
 })
 

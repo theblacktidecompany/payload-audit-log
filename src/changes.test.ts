@@ -94,6 +94,11 @@ describe('diffFields', () => {
     expect(changes[1]).toMatchObject({ after: null, before: 2 })
   })
 
+  it('reports no change for a key absent before and null after', () => {
+    expect(diffFields({ id: 1, title: 'x' }, { id: 1, subtitle: null, title: 'x' })).toEqual([])
+    expect(diffFields({ title: 'x' }, { subtitle: null, title: 'x' })).toEqual([])
+  })
+
   it('marks truncated when a side is clipped', () => {
     const big = 'x'.repeat(MAX_VALUE_CHARS + 5)
     const [change] = diffFields({ body: 'a' }, { body: big })

@@ -8,6 +8,20 @@ export interface EndpointOptions {
 }
 
 export const EXPORT_LIMIT = 50_000
+export const EXPORT_PAGE_SIZE = 1000
+export const EXPORT_SELECT = {
+  action: true,
+  actorEmail: true,
+  actorType: true,
+  context: true,
+  createdAt: true,
+  request: true,
+  requestId: true,
+  resourceKey: true,
+  resourceTitle: true,
+  resourceType: true,
+  result: true,
+} as const
 const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 100
 
@@ -99,11 +113,15 @@ export function historyEndpoint(options: EndpointOptions): Endpoint {
       if (!options.collections.includes(resource)) {
         return notFound()
       }
-      if (!req.user) {
+      const user = req.user as { _strategy?: unknown; collection?: unknown } | null | undefined
+      if (!user) {
         return notFound()
       }
-      const userCollection = (req.user as { collection?: string } | null | undefined)?.collection
-      if (userCollection && options.apiKeyCollections.includes(userCollection)) {
+      const userCollection = typeof user.collection === 'string' ? user.collection : null
+      const isApiKey =
+        user._strategy === 'api-key' ||
+        (userCollection !== null && options.apiKeyCollections.includes(userCollection))
+      if (isApiKey) {
         return notFound()
       }
       try {
@@ -129,7 +147,7 @@ export function historyEndpoint(options: EndpointOptions): Endpoint {
         limit,
         overrideAccess: true,
         page,
-        sort: '-createdAt',
+        sort: ['-createdAt', '-id'],
         where: {
           and: [{ resourceType: { equals: resource } }, { resourceId: { equals: id } }],
         },
@@ -151,18 +169,37 @@ export function exportEndpoint(options: EndpointOptions): Endpoint {
       const raw: unknown = req.query?.where
       const where =
         raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Where) : undefined
-      const result = await req.payload.find({
-        collection: options.slug,
-        depth: 0,
-        limit: EXPORT_LIMIT + 1,
-        overrideAccess: false,
-        page: 1,
-        req,
-        sort: '-createdAt',
-        where,
-      })
-      const truncated = result.docs.length > EXPORT_LIMIT
-      const docs = truncated ? result.docs.slice(0, EXPORT_LIMIT) : result.docs
+      const docs: Record<string, unknown>[] = []
+      let truncated = false
+      let page = 1
+      while (docs.length < EXPORT_LIMIT) {
+        const result = await req.payload.find({
+          collection: options.slug,
+          depth: 0,
+          limit: EXPORT_PAGE_SIZE,
+          overrideAccess: false,
+          page,
+          req,
+          select: EXPORT_SELECT,
+          sort: '-createdAt',
+          where,
+        })
+        if (typeof result.totalDocs === 'number' && result.totalDocs > EXPORT_LIMIT) {
+          truncated = true
+        }
+        const pageDocs = result.docs as unknown as Record<string, unknown>[]
+        const room = EXPORT_LIMIT - docs.length
+        if (pageDocs.length > room) {
+          docs.push(...pageDocs.slice(0, room))
+          truncated = true
+          break
+        }
+        docs.push(...pageDocs)
+        if (pageDocs.length < EXPORT_PAGE_SIZE) {
+          break
+        }
+        page += 1
+      }
       const lines = [CSV_HEADER.join(','), ...docs.map((doc) => csvRow(asRecord(doc)))]
       const headers: Record<string, string> = {
         'Content-Disposition': `attachment; filename="audit-log-${new Date().toISOString().slice(0, 10)}.csv"`,

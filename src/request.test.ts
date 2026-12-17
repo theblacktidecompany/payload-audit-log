@@ -2,7 +2,14 @@ import type { PayloadRequest } from 'payload'
 
 import { describe, expect, it } from 'vitest'
 
-import { actorOf, contextOf, HEADER_ALLOW_LIST, requestIdOf, requestInfoOf } from './request.js'
+import {
+  actorOf,
+  contextOf,
+  HEADER_ALLOW_LIST,
+  requestIdOf,
+  requestInfoOf,
+  sanitizeRequestPath,
+} from './request.js'
 
 interface FakeOptions {
   adminRoute?: string
@@ -72,6 +79,45 @@ describe('actorOf', () => {
     expect(actor.keyName).toBe('CI')
     expect(actor.name).toBe('CI')
     expect(actor.id).toBe('k1')
+  })
+
+  it('treats the Payload api-key strategy as api_key outside apiKeyCollections', () => {
+    const actor = actorOf(
+      fake({
+        user: {
+          id: 'u1',
+          name: 'CI bot',
+          _strategy: 'api-key',
+          collection: 'users',
+        },
+      }),
+      opts,
+    )
+    expect(actor).toMatchObject({ name: 'CI bot', type: 'api_key', keyName: 'CI bot' })
+  })
+})
+
+describe('sanitizeRequestPath', () => {
+  it('strips query strings and fragments', () => {
+    expect(sanitizeRequestPath('/api/posts?draft=true#top')).toBe('/api/posts')
+    expect(sanitizeRequestPath('http://localhost:3000/admin/collections/posts?page=2#x')).toBe(
+      'http://localhost:3000/admin/collections/posts',
+    )
+  })
+
+  it('redacts the segment after reset and verify in paths and referers', () => {
+    expect(sanitizeRequestPath('/admin/reset/abc123?x=1#frag')).toBe('/admin/reset/[redacted]')
+    expect(sanitizeRequestPath('/api/users/verify/def456?token=1')).toBe(
+      '/api/users/verify/[redacted]',
+    )
+    expect(sanitizeRequestPath('http://localhost:3000/admin/reset/tok-9?x=1#frag')).toBe(
+      'http://localhost:3000/admin/reset/[redacted]',
+    )
+  })
+
+  it('leaves other paths and empty values unchanged', () => {
+    expect(sanitizeRequestPath('/api/posts/1')).toBe('/api/posts/1')
+    expect(sanitizeRequestPath('')).toBe('')
   })
 })
 
@@ -166,6 +212,36 @@ describe('requestInfoOf', () => {
   it('caps header values at 1000 chars', () => {
     const info = requestInfoOf(fake({ headers: { referer: 'r'.repeat(2000) } }), 200)
     expect(info.headers.referer).toHaveLength(1000)
+  })
+
+  it('caps user agent and location values at 1000 chars', () => {
+    const info = requestInfoOf(
+      fake({
+        headers: {
+          'cloudfront-viewer-city': 'c'.repeat(2000),
+          'cloudfront-viewer-country': 'k'.repeat(2000),
+          'user-agent': 'u'.repeat(2000),
+        },
+      }),
+      200,
+    )
+    expect(info.userAgent).toHaveLength(1000)
+    expect(info.location.city).toHaveLength(1000)
+    expect(info.location.country).toHaveLength(1000)
+  })
+
+  it('redacts reset tokens in the stored referer and path', () => {
+    const token = 'reset-token-123'
+    const info = requestInfoOf(
+      fake({
+        headers: { referer: `http://localhost:3000/admin/reset/${token}?x=1#frag` },
+        url: `http://localhost:3000/api/users/verify/${token}?a=b#frag`,
+      }),
+      200,
+    )
+    expect(info.headers.referer).toBe('http://localhost:3000/admin/reset/[redacted]')
+    expect(info.path).toBe('/api/users/verify/[redacted]')
+    expect(JSON.stringify(info)).not.toContain(token)
   })
 
   it('takes the last x-forwarded-for entry, trimmed and capped', () => {

@@ -144,6 +144,103 @@ describe('audit entries from the local API', () => {
   })
 })
 
+describe('intent stack through the real hooks', () => {
+  test('a nested update during restoreVersion keeps version_restored for the post', async () => {
+    const email = `${unique('nested')}@example.com`
+    const user = await payload.create({
+      collection: 'users',
+      data: { name: 'before', email, password: 'test-password' },
+    })
+    const originalTitle = unique('v1')
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: originalTitle },
+    })
+    await payload.update({ id: post.id, collection: 'posts', data: { title: unique('v2') } })
+
+    const versions = await payload.findVersions({
+      collection: 'posts',
+      limit: 10,
+      sort: '-createdAt',
+      where: { parent: { equals: post.id } },
+    })
+    const target = versions.docs.find((version) => {
+      const data = (version as unknown as { version?: { title?: unknown } }).version
+      return data?.title === originalTitle
+    })
+    expect(target).toBeDefined()
+
+    await payload.restoreVersion({
+      id: target!.id,
+      collection: 'posts',
+      context: { auditNestedEmail: email, auditNestedUserId: user.id },
+    })
+
+    const postEntries = await entriesFor(post.id)
+    expect(postEntries[postEntries.length - 1]?.action).toBe('version_restored')
+    const userEntries = await entriesFor(user.id, 'users')
+    expect(userEntries[userEntries.length - 1]?.action).toBe('updated')
+    const updatedUser = await payload.findByID({ id: user.id, collection: 'users' })
+    expect(updatedUser.name).toBe('nested-update')
+  })
+
+  test('unpublishAllLocales records unpublished', async () => {
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: unique('unpublish') },
+    })
+    await payload.update({
+      id: post.id,
+      collection: 'posts',
+      data: {},
+      unpublishAllLocales: true,
+    })
+    const entries = await entriesFor(post.id)
+    expect(entries[entries.length - 1]?.action).toBe('unpublished')
+  })
+})
+
+describe('reset password token redaction', () => {
+  test('a failed reset over REST never stores the reset token in any entry', async () => {
+    const email = `${unique('reset')}@example.com`
+    const user = await payload.create({
+      collection: 'users',
+      data: { email, password: 'test-password' },
+    })
+    await payload.forgotPassword({ collection: 'users', data: { email }, disableEmail: true })
+    const userDoc = (await payload.findByID({
+      id: user.id,
+      collection: 'users',
+      overrideAccess: true,
+      showHiddenFields: true,
+    })) as unknown as { resetPasswordToken?: unknown }
+    const token = typeof userDoc.resetPasswordToken === 'string' ? userDoc.resetPasswordToken : ''
+    expect(token).toBeTruthy()
+
+    const response = await handleEndpoints({
+      config: payload.config,
+      request: new Request('http://localhost:3000/api/users/reset-password', {
+        body: JSON.stringify({ password: 'x', token }),
+        headers: {
+          'Content-Type': 'application/json',
+          referer: `http://localhost:3000/admin/reset/${token}`,
+        },
+        method: 'POST',
+      }),
+    })
+    expect(response.status).toBe(400)
+
+    const { docs } = await payload.find({
+      collection: 'audit-events',
+      limit: 1000,
+      overrideAccess: true,
+      pagination: false,
+    })
+    expect(docs.length).toBeGreaterThan(0)
+    expect(JSON.stringify(docs)).not.toContain(token)
+  })
+})
+
 const patch = async (id: number | string, title: string) => {
   const email = `${unique('w')}@example.com`
   await payload.create({ collection: 'users', data: { email, password: 'test-password' } })

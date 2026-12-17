@@ -73,7 +73,7 @@ const buildDevConfig = async () => {
       {
         slug: 'users',
         auth: true,
-        fields: [],
+        fields: [{ name: 'name', type: 'text' }],
       },
       {
         slug: 'posts',
@@ -125,6 +125,27 @@ const buildDevConfig = async () => {
                     ({ doc }) => {
                       if (doc?.title === 'boom-late') {
                         throw new Error('boom-late')
+                      }
+                      return doc
+                    },
+                    // Test-only: during a version restore, run a nested update on another collection
+                    // through the shared req to prove nested intents do not overwrite each other.
+                    async ({ doc, req }) => {
+                      const nestedUserId = req.context?.auditNestedUserId
+                      const nestedEmail = req.context?.auditNestedEmail
+                      if (
+                        req.context?.isRestoringVersion === true &&
+                        req.context?.auditNestedDone !== true &&
+                        (typeof nestedUserId === 'string' || typeof nestedUserId === 'number') &&
+                        typeof nestedEmail === 'string'
+                      ) {
+                        req.context.auditNestedDone = true
+                        await req.payload.update({
+                          id: nestedUserId,
+                          collection: 'users',
+                          data: { name: 'nested-update', email: nestedEmail },
+                          req,
+                        })
                       }
                       return doc
                     },

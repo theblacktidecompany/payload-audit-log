@@ -9,6 +9,7 @@ import {
   afterErrorHook,
   afterLoginHook,
   afterLogoutHook,
+  afterOperationHook,
   intentHook,
   writeAuditEvent,
 } from './hooks.js'
@@ -73,6 +74,7 @@ export function auditLogPlugin(options: AuditLogPluginOptions): Plugin {
       const hooks = { ...collection.hooks }
       if (audited) {
         hooks.beforeOperation = [intentHook(), ...(hooks.beforeOperation ?? [])]
+        hooks.afterOperation = [...(hooks.afterOperation ?? []), afterOperationHook()]
         hooks.afterChange = [...(hooks.afterChange ?? []), afterChangeHook(hookOptions)]
         hooks.afterDelete = [...(hooks.afterDelete ?? []), afterDeleteHook(hookOptions)]
       }
