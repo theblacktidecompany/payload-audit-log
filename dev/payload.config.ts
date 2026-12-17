@@ -11,6 +11,8 @@ import { buildConfig } from 'payload'
 import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 
+import { auditLogPlugin } from '../src/index.js'
+
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
@@ -76,6 +78,17 @@ const buildDevConfig = async () => {
           { name: 'title', type: 'text', required: true },
           { name: 'content', type: 'textarea' },
         ],
+        hooks: {
+          beforeChange: [
+            // Test-only: lets the integration tests drive a failed save.
+            ({ data }) => {
+              if (data?.title === 'boom') {
+                throw new Error('boom')
+              }
+              return data
+            },
+          ],
+        },
         trash: true,
         versions: { drafts: true },
       },
@@ -89,6 +102,36 @@ const buildDevConfig = async () => {
     ],
     db: await buildDatabase(),
     editor: lexicalEditor(),
+    plugins: [
+      auditLogPlugin({
+        collections: ['posts', 'media', 'users'],
+        read: ({ req }) => Boolean(req.user),
+      }),
+      // Test-only, and it must come after the audit plugin so its afterChange hook runs after the
+      // audit entry is written. It makes the save fail late, to prove the entry rolls back.
+      (config) => ({
+        ...config,
+        collections: (config.collections ?? []).map((collection) =>
+          collection.slug === 'posts'
+            ? {
+                ...collection,
+                hooks: {
+                  ...collection.hooks,
+                  afterChange: [
+                    ...(collection.hooks?.afterChange ?? []),
+                    ({ doc }) => {
+                      if (doc?.title === 'boom-late') {
+                        throw new Error('boom-late')
+                      }
+                      return doc
+                    },
+                  ],
+                },
+              }
+            : collection,
+        ),
+      }),
+    ],
     secret: process.env.PAYLOAD_SECRET ?? 'dev-secret-not-for-production',
     sharp,
     typescript: {

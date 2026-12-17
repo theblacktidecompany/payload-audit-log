@@ -1,0 +1,191 @@
+import type { Payload } from 'payload'
+
+import config from '@payload-config'
+import { getPayload, handleEndpoints } from 'payload'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+
+import { createRequest } from './helpers/createRequest.js'
+import { stopTestDb } from './payload.config.js'
+
+type Entry = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+let payload: Payload
+let counter = 0
+
+const unique = (prefix: string) => `${prefix}-${Date.now()}-${(counter += 1)}`
+
+const entriesFor = async (id: number | string, resourceType = 'posts'): Promise<Entry[]> => {
+  const { docs } = await payload.find({
+    collection: 'audit-events',
+    limit: 100,
+    sort: 'createdAt',
+    where: {
+      and: [{ resourceType: { equals: resourceType } }, { resourceId: { equals: String(id) } }],
+    },
+  })
+  return docs as Entry[]
+}
+
+const signedInUser = async () => {
+  const created = await payload.create({
+    collection: 'users',
+    data: { email: `${unique('u')}@example.com`, password: 'test-password' },
+  })
+  return { ...created, collection: 'users' as const }
+}
+
+beforeAll(async () => {
+  payload = await getPayload({ config })
+})
+
+afterAll(async () => {
+  try {
+    await payload?.destroy()
+  } finally {
+    await stopTestDb()
+  }
+})
+
+describe('audit entries from the local API', () => {
+  test('a draft then a publish give draft_saved then published', async () => {
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'draft', title: unique('draft') },
+      draft: true,
+    })
+    await payload.update({
+      id: post.id,
+      collection: 'posts',
+      data: { _status: 'published' },
+    })
+    const entries = await entriesFor(post.id)
+    expect(entries.map((e) => e.action)).toEqual(['draft_saved', 'published'])
+    expect(entries.every((e) => e.result === 'success')).toBe(true)
+  })
+
+  test('a title update records a field change with old and new', async () => {
+    const before = unique('before')
+    const after = unique('after')
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: before },
+    })
+    await payload.update({ id: post.id, collection: 'posts', data: { title: after } })
+    const entries = await entriesFor(post.id)
+    const update = entries[entries.length - 1]
+    expect(update.result).toBe('success')
+    const change = (update.changes as Entry[]).find((c) => c.kind === 'field' && c.path === 'title')
+    expect(change).toMatchObject({ after, before, kind: 'field' })
+  })
+
+  test('a user create never stores the password', async () => {
+    const password = unique('pw-secret')
+    const user = await payload.create({
+      collection: 'users',
+      data: { email: `${unique('p')}@example.com`, password },
+    })
+    const entries = await entriesFor(user.id, 'users')
+    expect(entries.length).toBeGreaterThan(0)
+    const text = JSON.stringify(entries)
+    expect(text).not.toContain(password)
+    expect(text).not.toContain('"hash"')
+  })
+
+  test('trash then restore give trashed then restored_from_trash', async () => {
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: unique('trash') },
+    })
+    await payload.update({
+      id: post.id,
+      collection: 'posts',
+      data: { deletedAt: new Date().toISOString() },
+    })
+    await payload.update({
+      id: post.id,
+      collection: 'posts',
+      data: { deletedAt: null },
+      trash: true,
+    })
+    const actions = (await entriesFor(post.id)).map((e) => e.action)
+    expect(actions.slice(-2)).toEqual(['trashed', 'restored_from_trash'])
+  })
+
+  test('json fields round-trip on this adapter', async () => {
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: unique('json') },
+    })
+    const [entry] = await entriesFor(post.id)
+    const found = (await payload.findByID({ id: entry.id, collection: 'audit-events' })) as Entry
+    expect(Array.isArray(found.changes)).toBe(true)
+    expect(found.actor).toMatchObject({ type: 'system' })
+    expect(found.request).toBeTypeOf('object')
+  })
+})
+
+const patch = (id: number | string, title: string) =>
+  handleEndpoints({
+    config: payload.config,
+    request: new Request(`http://localhost:3000/api/posts/${id}`, {
+      body: JSON.stringify({ title }),
+      headers: { 'Content-Type': 'application/json' },
+      method: 'PATCH',
+    }),
+  })
+
+describe('a save that fails over REST', () => {
+  test.each([
+    ['boom', 'a beforeChange hook throws'],
+    ['boom-late', 'an afterChange hook throws after the audit entry is written'],
+  ])('title %s (%s) leaves no success entry and one refused or failed entry', async (title) => {
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: unique('ok') },
+    })
+    const before = await entriesFor(post.id)
+    expect(before).toHaveLength(1)
+
+    const response = await patch(post.id, title)
+    expect(response.status).toBeGreaterThanOrEqual(400)
+
+    const fresh = (await entriesFor(post.id)).slice(before.length)
+    expect(fresh.filter((e) => e.result === 'success')).toHaveLength(0)
+    expect(fresh.filter((e) => e.result === 'refused' || e.result === 'failed')).toHaveLength(1)
+    expect(fresh[0].request).toMatchObject({ method: 'PATCH' })
+  })
+})
+
+describe('GET /api/audit-events/history/:resource/:id', () => {
+  test('returns the post entries for a signed-in user', async () => {
+    const user = await signedInUser()
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: unique('hist') },
+    })
+    await payload.update({ id: post.id, collection: 'posts', data: { title: unique('hist2') } })
+    const path = `/audit-events/history/posts/${post.id}`
+    const collection = payload.collections['audit-events'].config
+    const handler = collection.endpoints
+      ? collection.endpoints.find((e) => e.path === '/history/:resource/:id')
+      : undefined
+    expect(handler).toBeDefined()
+    const req = await createRequest(payload.config, `http://localhost:3000/api${path}`)
+    req.user = user
+    req.routeParams = { id: String(post.id), resource: 'posts' }
+    const response = await handler!.handler(req)
+    const body = (await response.json()) as Entry
+    expect(response.status).toBe(200)
+    expect(body.docs.map((d: Entry) => d.action)).toEqual(['published', 'created'])
+  })
+
+  test('is 404 without a signed-in user', async () => {
+    const post = await payload.create({
+      collection: 'posts',
+      data: { _status: 'published', title: unique('anon') },
+    })
+    const request = new Request(`http://localhost:3000/api/audit-events/history/posts/${post.id}`)
+    const response = await handleEndpoints({ config: payload.config, request })
+    expect(response.status).toBe(404)
+  })
+})
