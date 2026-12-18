@@ -8,6 +8,7 @@ import { diffFields, isSecretKey, redactSecrets, SECRET_MASK } from './changes.j
 import { classifyWrite, stateOf } from './classify.js'
 import { argumentValues, failedMutationOf, mutationTargets } from './graphql.js'
 import { intentOf, popIntent, pushIntent } from './intent.js'
+import { normaliseRelations } from './relations.js'
 import { actorOf, contextOf, requestInfoOf } from './request.js'
 import { DEFAULT_SLUG } from './types.js'
 
@@ -82,6 +83,57 @@ export async function writeAuditEvent(
 }
 
 const str = (value: unknown): null | string => (typeof value === 'string' && value ? value : null)
+
+// Mirrors Payload's getBaseAuthFields so a consumer field of the same name on a non-auth
+// collection, or `sessions` when useSessions is false, is kept.
+export function payloadAuthFieldNames(collection: { auth?: unknown }): Set<string> {
+  const names = new Set<string>()
+  const auth = collection.auth
+  if (!auth) {
+    return names
+  }
+  const config = (auth === true ? {} : auth) as {
+    disableLocalStrategy?: { enableFields?: unknown } | boolean
+    maxLoginAttempts?: unknown
+    useAPIKey?: unknown
+    useSessions?: unknown
+    verify?: unknown
+  }
+  if (config.useAPIKey) {
+    names.add('enableAPIKey')
+    names.add('apiKey')
+    names.add('apiKeyIndex')
+    names.add('hasAPIKey')
+  }
+  const disableLocal = config.disableLocalStrategy
+  const localEnabled =
+    !disableLocal ||
+    (typeof disableLocal === 'object' &&
+      disableLocal !== null &&
+      Boolean(disableLocal.enableFields))
+  if (localEnabled) {
+    names.add('hash')
+    names.add('salt')
+    names.add('resetPasswordToken')
+    names.add('resetPasswordExpiration')
+    names.add('resetPasswordRequestedAt')
+    if (config.verify) {
+      names.add('_verified')
+      names.add('_verificationToken')
+    }
+    if (
+      config.maxLoginAttempts === undefined ||
+      (typeof config.maxLoginAttempts === 'number' && config.maxLoginAttempts > 0)
+    ) {
+      names.add('loginAttempts')
+      names.add('lockUntil')
+    }
+    if (config.useSessions !== false) {
+      names.add('sessions')
+    }
+  }
+  return names
+}
 
 function labelsOf(collection: { fields?: unknown[] }): Record<string, string> {
   const labels: Record<string, string> = {}
@@ -276,6 +328,25 @@ export function afterChangeHook(options: HookOptions): AfterChangeHook {
         operation === 'create' || !previousDoc || Object.keys(previousDoc as Doc).length === 0
           ? null
           : visiblePrevious(previousDoc as Doc, after, collection.fields)
+      const config = (req.payload as { config?: Config } | undefined)?.config
+      const blocks = config?.blocks
+      const authFields = payloadAuthFieldNames(collection)
+      const stripAuth = (record: Doc | null): Doc | null => {
+        if (!record) {
+          return null
+        }
+        const out: Doc = {}
+        for (const [key, value] of Object.entries(record)) {
+          if (!authFields.has(key)) {
+            out[key] = value
+          }
+        }
+        return out
+      }
+      const previousForDiff = stripAuth(
+        previous ? normaliseRelations(previous, collection.fields, blocks) : null,
+      )
+      const afterForDiff = stripAuth(normaliseRelations(after, collection.fields, blocks))!
       const action = classifyWrite({
         doc: after,
         hasDrafts: hasDrafts(collection),
@@ -283,10 +354,14 @@ export function afterChangeHook(options: HookOptions): AfterChangeHook {
         operation,
         previous,
       })
-      const described = options.describe?.({ after, before: previous, collection: slug })
+      const described = options.describe?.({
+        after: afterForDiff,
+        before: previousForDiff,
+        collection: slug,
+      })
       const changes = described
         ? prepareDescribedChanges(described, options.secretFields)
-        : diffFields(previous, after, {
+        : diffFields(previousForDiff, afterForDiff, {
             ignore: [
               ...(options.versionField ? [options.versionField] : []),
               ...hiddenFieldNames(collection.fields),

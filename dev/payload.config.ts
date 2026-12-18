@@ -73,6 +73,13 @@ const buildDevConfig = async () => {
       {
         slug: 'users',
         auth: true,
+        fields: [
+          { name: 'name', type: 'text' },
+          { name: 'roles', type: 'relationship', hasMany: true, relationTo: 'roles' },
+        ],
+      },
+      {
+        slug: 'roles',
         fields: [{ name: 'name', type: 'text' }],
       },
       {

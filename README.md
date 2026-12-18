@@ -156,7 +156,13 @@ whose JSON form is longer than 10,000 characters are cut and marked with `trunca
 These keys are treated as secrets by default, at any depth in the data and in changes:
 
 `password`, `hash`, `salt`, `resetPasswordToken`, `resetPasswordExpiration`, `_verificationToken`,
-`apiKey`, `apiKeyIndex`, `enableAPIKey`, `sessions`, `loginAttempts`, `lockUntil`.
+`apiKey`, `apiKeyIndex`, `enableAPIKey`, `loginAttempts`, `lockUntil`.
+
+On collections with `auth` enabled, the fields Payload adds for the collection's auth settings
+(`hash`, `salt`, `sessions`, `resetPasswordToken`, `resetPasswordExpiration`,
+`resetPasswordRequestedAt`, `loginAttempts`, `lockUntil`, `_verified`, `_verificationToken`,
+`apiKey`, `apiKeyIndex`, `enableAPIKey`, `hasAPIKey`) are left out of change lists altogether.
+`email` and `username` are recorded as usual.
 
 The exact names match case-sensitively. Beyond that list, any key whose words (split on camelCase,
 `_` and `-`, lowercased) include one of these words is also treated as a secret:
@@ -253,6 +259,12 @@ Use `describe` to turn a record change into a change list that your editors can 
 the document after the change (`after`), the document before it (`before`, or `null` on create) and
 the collection slug. Return a list of `Change` objects, or `undefined` to use the built-in
 `diffFields`.
+
+In `before` and `after`, relationship and upload values are IDs at any depth, whether or not the
+saved document was populated: an array of IDs for `hasMany`, and `{ relationTo, value }` with an
+ID for polymorphic fields. The built-in diff compares the same values, so an unchanged
+relationship is never recorded as a change. Payload's own auth fields are left out of both, as
+described under [Secret handling](#secret-handling).
 
 ```ts
 auditLogPlugin({

@@ -190,7 +190,7 @@ describe('isSecretKey', () => {
     }
     expect(isSecretKey('customField', ['customField'])).toBe(true)
     expect(isSecretKey('customfield', ['customField'])).toBe(false)
-    expect(SECRET_KEYS).toHaveLength(12)
+    expect(SECRET_KEYS).toHaveLength(11)
   })
 
   it.each([
@@ -273,12 +273,12 @@ describe('redactSecrets', () => {
   it('masks whole non-string secret values and values at any depth', () => {
     expect(
       redactSecrets({
-        nested: [{ sessions: [{ id: 's1' }] }],
+        nested: [{ password: [{ id: 's1' }] }],
         otp: 123456,
         twoFactorSecret: { a: 1 },
       }),
     ).toEqual({
-      nested: [{ sessions: SECRET_MASK }],
+      nested: [{ password: SECRET_MASK }],
       otp: SECRET_MASK,
       twoFactorSecret: SECRET_MASK,
     })
