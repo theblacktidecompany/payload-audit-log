@@ -1,10 +1,12 @@
 import type { CollectionConfig, Config, Payload, PayloadRequest } from 'payload'
 
+import type { CollectionLike, MutationTarget } from './graphql.js'
 import type { Intent } from './intent.js'
 import type { Action, Actor, AuditEntry, Change, Result } from './types.js'
 
 import { diffFields, isSecretKey, redactSecrets, SECRET_MASK } from './changes.js'
 import { classifyWrite, stateOf } from './classify.js'
+import { argumentValues, failedMutationOf, mutationTargets } from './graphql.js'
 import { intentOf, popIntent, pushIntent } from './intent.js'
 import { actorOf, contextOf, requestInfoOf } from './request.js'
 import { DEFAULT_SLUG } from './types.js'
@@ -381,10 +383,149 @@ function redactText(text: string, values: string[]): string {
   return out
 }
 
+interface ErrorEntryArgs {
+  action: Action
+  actor: Actor
+  error: unknown
+  resourceId: null | string
+  secretSource: unknown
+  slug: string
+  status: null | number
+}
+
+async function writeErrorEntry(
+  options: HookOptions,
+  req: PayloadRequest,
+  { slug, action, actor, error, resourceId, secretSource, status }: ErrorEntryArgs,
+): Promise<void> {
+  const values = secretValues(secretSource, options.secretFields)
+  const rawMessage = databaseErrorMessage(error as Error)
+  const rawName =
+    error !== null && typeof error === 'object' ? (error as { name?: unknown }).name : undefined
+  const name = typeof rawName === 'string' ? rawName : ''
+  const outcome: Result = status !== null && REFUSED_STATUSES.has(status) ? 'refused' : 'failed'
+  await writeAuditEvent(
+    req.payload,
+    {
+      action,
+      actor,
+      changes: [],
+      context: contextOf(req, { apiPrefix: options.apiPrefix }),
+      error: {
+        name: redactText(name, values),
+        message: redactText(rawMessage, values).slice(0, MAX_ERROR_MESSAGE_CHARS),
+        status,
+      },
+      request: requestInfoOf(req, status),
+      resourceId,
+      resourceKey: null,
+      resourceTitle: null,
+      resourceType: slug,
+      result: outcome,
+      state: { after: null, before: null },
+    },
+    { slug: options.slug },
+  )
+}
+
 export function afterErrorHook(options: HookOptions): AfterErrorHook {
   const audited = new Set([...options.authCollections, ...options.collections])
+  const targetCache = new WeakMap<object, Map<string, MutationTarget>>()
+  const targetsFor = (req: PayloadRequest): Map<string, MutationTarget> => {
+    const config = req.payload?.config
+    if (!config || typeof config !== 'object' || !Array.isArray(config.collections)) {
+      return new Map()
+    }
+    const cached = targetCache.get(config)
+    if (cached) {
+      return cached
+    }
+    const collections = (config.collections as unknown as CollectionLike[]).filter(
+      (collection) => audited.has(collection.slug) && collection.slug !== options.slug,
+    )
+    const targets = mutationTargets(collections)
+    targetCache.set(config, targets)
+    return targets
+  }
+
   return async ({ collection, error, req, result }) => {
     try {
+      if (!collection && req.payloadAPI === 'GraphQL') {
+        const failed = failedMutationOf(error)
+        if (!failed) {
+          return
+        }
+        const target = targetsFor(req).get(failed.name)
+        if (!target) {
+          return
+        }
+
+        const body = (req.data ?? {}) as { variables?: unknown }
+        const args = argumentValues(failed.args, body.variables)
+        const rawData = args.data
+        const data: Doc =
+          rawData !== null && typeof rawData === 'object' && !Array.isArray(rawData)
+            ? (rawData as Doc)
+            : {}
+        const source = (error as { originalError?: unknown }).originalError ?? error
+        const status =
+          source !== null &&
+          typeof source === 'object' &&
+          typeof (source as { status?: unknown }).status === 'number'
+            ? (source as { status: number }).status
+            : null
+        const slug = target.collection
+        const collectionConfig = (
+          req.payload as unknown as {
+            collections?: Record<string, { config?: { versions?: unknown } } | undefined>
+          }
+        ).collections?.[slug]?.config
+        const drafts = hasDrafts(collectionConfig ?? {})
+        const system = actorOf({} as PayloadRequest, { apiKeyCollections: [] })
+        const actor: Actor =
+          target.op === 'login'
+            ? { ...system, email: str(args.email) }
+            : actorOf(req, { apiKeyCollections: options.apiKeyCollections })
+        const action: Action = (() => {
+          switch (target.op) {
+            case 'create':
+              return drafts && data._status !== 'published' ? 'draft_saved' : 'created'
+            case 'delete':
+              return 'deleted'
+            case 'duplicate':
+              return 'created'
+            case 'login':
+              return 'login_failed'
+            case 'restoreVersion':
+              return 'version_restored'
+            case 'update':
+              return classifyWrite({
+                doc: data,
+                hasDrafts: drafts,
+                intent: { draft: args.draft === true, restoreVersion: false, unpublish: false },
+                operation: 'update',
+                previous: null,
+              })
+          }
+        })()
+        const resourceId =
+          (target.op === 'update' || target.op === 'delete') &&
+          (typeof args.id === 'string' || typeof args.id === 'number')
+            ? String(args.id)
+            : null
+
+        await writeErrorEntry(options, req, {
+          slug,
+          action,
+          actor,
+          error: source,
+          resourceId,
+          secretSource: args,
+          status,
+        })
+        return
+      }
+
       const method = req.method?.toUpperCase()
       const slug = collection?.slug
       if (
@@ -402,7 +543,6 @@ export function afterErrorHook(options: HookOptions): AfterErrorHook {
           : typeof (result as { status?: unknown } | undefined)?.status === 'number'
             ? (result as unknown as { status: number }).status
             : null
-      const outcome: Result = status !== null && REFUSED_STATUSES.has(status) ? 'refused' : 'failed'
 
       const data = (req.data ?? {}) as Doc
       let pathname = ''
@@ -447,30 +587,15 @@ export function afterErrorHook(options: HookOptions): AfterErrorHook {
         }
       }
 
-      const values = secretValues(data, options.secretFields)
-      const rawMessage = databaseErrorMessage(error)
-      await writeAuditEvent(
-        req.payload,
-        {
-          action,
-          actor,
-          changes: [],
-          context: contextOf(req, { apiPrefix: options.apiPrefix }),
-          error: {
-            name: redactText(error.name, values),
-            message: redactText(rawMessage, values).slice(0, MAX_ERROR_MESSAGE_CHARS),
-            status,
-          },
-          request: requestInfoOf(req, status),
-          resourceId,
-          resourceKey: null,
-          resourceTitle: null,
-          resourceType: slug,
-          result: outcome,
-          state: { after: null, before: null },
-        },
-        { slug: options.slug },
-      )
+      await writeErrorEntry(options, req, {
+        slug,
+        action,
+        actor,
+        error,
+        resourceId,
+        secretSource: data,
+        status,
+      })
     } catch (hookError) {
       req.payload.logger.error({ err: hookError, msg: 'payload-audit-log: afterError failed' })
     }
