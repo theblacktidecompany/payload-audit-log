@@ -1,5 +1,6 @@
 import type { CollectionConfig, Config, PayloadRequest } from 'payload'
 
+import { Kind, parse } from 'graphql'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { AuditEntry } from './types.js'
@@ -605,6 +606,193 @@ describe('afterError', () => {
     )
     const message = create.mock.calls[0][0].data.error.message
     expect(message).toHaveLength(1000)
+  })
+})
+
+describe('afterError over GraphQL', () => {
+  const fieldsOf = (query: string) => {
+    const document = parse(query)
+    return document.definitions.flatMap((definition) => {
+      if (definition.kind !== Kind.OPERATION_DEFINITION) {
+        return []
+      }
+      return definition.selectionSet.selections.flatMap((selection) =>
+        selection.kind === Kind.FIELD ? [selection] : [],
+      )
+    })
+  }
+
+  const runGql = async (
+    query: string,
+    originalError: unknown,
+    opts: {
+      extra?: Partial<Parameters<typeof auditLogPlugin>[0]>
+      fieldKey?: string
+      message?: string
+      noNodes?: boolean
+      noPath?: boolean
+      path?: null | unknown[]
+      variables?: unknown
+    } = {},
+  ) => {
+    const { create, error: logError } = payloadOf()
+    const { out } = build(opts.extra)
+    const collections: Record<string, { config: unknown }> = {}
+    for (const collection of out.collections ?? []) {
+      collections[collection.slug] = { config: collection }
+    }
+    const payload = { collections, config: out, create, logger: { error: logError } }
+    const hook = out.hooks!.afterError![0] as unknown as Hook
+    const req = reqOf(payload, {
+      data: { query, variables: opts.variables },
+      method: 'POST',
+      url: 'http://localhost:3000/api/graphql',
+    })
+    const graphReq = req as unknown as { payloadAPI: string }
+    graphReq.payloadAPI = 'GraphQL'
+    const fields = fieldsOf(query)
+    const field = opts.fieldKey
+      ? fields.find((node) => (node.alias?.value ?? node.name.value) === opts.fieldKey)
+      : fields[0]
+    const key = field ? (field.alias?.value ?? field.name.value) : 'missing'
+    const error = {
+      name: 'GraphQLError',
+      message:
+        opts.message ?? (originalError instanceof Error ? originalError.message : 'GraphQL error'),
+      nodes: opts.noNodes === true ? undefined : field ? [field] : [],
+      originalError,
+      ...(opts.noPath === true ? {} : { path: 'path' in opts ? opts.path : [key] }),
+    }
+    await hook({ context: {}, error, req })
+    return { create, payload, req }
+  }
+
+  it('records a refused update without req', async () => {
+    const { create } = await runGql(
+      'mutation { updatePost(id: 7, data: { title: "x" }) { id } }',
+      Object.assign(new Error('nope'), { name: 'Forbidden', status: 403 }),
+    )
+    expect(create).toHaveBeenCalledTimes(1)
+    const call = create.mock.calls[0][0]
+    expect('req' in call).toBe(false)
+    expect(call.data).toMatchObject({
+      action: 'draft_saved',
+      context: 'graphql',
+      error: { name: 'Forbidden', status: 403 },
+      resourceId: '7',
+      resourceType: 'posts',
+      result: 'refused',
+    })
+  })
+
+  it('evaluates an aliased update from variables', async () => {
+    const { create } = await runGql(
+      'mutation ($id: Int!, $data: PostUpdateInput!) { renamed: updatePost(id: $id, data: $data, draft: false) { id } }',
+      new Error('nope'),
+      { fieldKey: 'renamed', variables: { id: 7, data: { _status: 'published' } } },
+    )
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      action: 'published',
+      resourceId: '7',
+      result: 'failed',
+    })
+  })
+
+  it('records a failed update with no status', async () => {
+    const { create } = await runGql(
+      'mutation { updatePost(id: 1, data: { title: "x" }) { id } }',
+      new Error('boom'),
+    )
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      error: { name: 'Error', status: null },
+      result: 'failed',
+    })
+  })
+
+  it('stores the email of a failed login and never the password', async () => {
+    const { create } = await runGql(
+      'mutation { loginUser(email: "a@b.c", password: "hunter2") { token } }',
+      Object.assign(new Error('The email or password provided is incorrect: hunter2'), {
+        name: 'AuthenticationError',
+        status: 401,
+      }),
+    )
+    const entry = create.mock.calls[0][0].data
+    const text = JSON.stringify(entry)
+    expect(entry).toMatchObject({
+      action: 'login_failed',
+      actor: { type: 'system', email: 'a@b.c' },
+      error: { name: 'AuthenticationError', status: 401 },
+      result: 'refused',
+    })
+    expect(text).not.toContain('hunter2')
+    expect(entry.error.message).toContain(SECRET_MASK)
+  })
+
+  it('redacts a secret inside data echoed in the message', async () => {
+    const { create } = await runGql(
+      'mutation ($data: PostUpdateInput!) { updatePost(id: 1, data: $data) { id } }',
+      Object.assign(new Error('invalid value zz-9911'), {
+        name: 'ValidationError',
+        status: 400,
+      }),
+      { extra: { secretFields: ['pin'] }, variables: { data: { pin: 'zz-9911' } } },
+    )
+    const text = JSON.stringify(create.mock.calls[0][0].data)
+    expect(text).not.toContain('zz-9911')
+    expect(text).toContain(SECRET_MASK)
+  })
+
+  it('maps delete, create and restoreVersion mutations', async () => {
+    const deleted = await runGql('mutation { deletePost(id: "9") { id } }', new Error('nope'))
+    expect(deleted.create.mock.calls[0][0].data).toMatchObject({
+      action: 'deleted',
+      resourceId: '9',
+    })
+    const created = await runGql(
+      'mutation { createPost(data: { _status: "published", title: "x" }) { id } }',
+      new Error('nope'),
+    )
+    expect(created.create.mock.calls[0][0].data.action).toBe('created')
+    const restored = await runGql(
+      'mutation { restoreVersionPost(id: 1) { id } }',
+      new Error('nope'),
+    )
+    expect(restored.create.mock.calls[0][0].data.action).toBe('version_restored')
+  })
+
+  it('writes nothing for queries, skipped mutations and malformed errors', async () => {
+    const skipped = [
+      'query { Posts { docs { id } } }',
+      'mutation { logoutUser }',
+      'mutation { updatePage(id: 1, data: { title: "x" }) { id } }',
+    ]
+    for (const query of skipped) {
+      const { create } = await runGql(query, new Error('nope'))
+      expect(create).not.toHaveBeenCalled()
+    }
+
+    const nested = await runGql('mutation { updatePost(id: 1) { id } }', new Error('nope'), {
+      path: ['updatePost', 'author'],
+    })
+    expect(nested.create).not.toHaveBeenCalled()
+
+    const noNodes = await runGql('mutation { updatePost(id: 1) { id } }', new Error('nope'), {
+      noNodes: true,
+    })
+    expect(noNodes.create).not.toHaveBeenCalled()
+
+    const noPath = await runGql('mutation { updatePost(id: 1) { id } }', new Error('nope'), {
+      noPath: true,
+    })
+    expect(noPath.create).not.toHaveBeenCalled()
+
+    const own = await runGql(
+      'mutation { updateAuditEvent(id: 1, data: { action: "x" }) { id } }',
+      new Error('nope'),
+      { extra: { collections: ['posts', 'users', 'audit-events'] } },
+    )
+    expect(own.create).not.toHaveBeenCalled()
   })
 })
 

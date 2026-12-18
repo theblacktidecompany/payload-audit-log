@@ -1,10 +1,10 @@
 # payload-audit-log
 
 An audit log for Payload CMS 3. The plugin records every successful change and every sign-in and
-sign-out, and records refused and failed REST requests, in an `audit-events` collection that can be
-read but not changed. GraphQL and Local API errors are not recorded yet. It also adds an Audit log
-page to the admin panel, a History tab to each audited record, and a JSON History endpoint and CSV
-export.
+sign-out, and records refused and failed REST and GraphQL writes, in an `audit-events` collection
+that can be read but not changed. Local API calls that throw are not recorded. It also adds an Audit
+log page to the admin panel, a History tab to each audited record, and a JSON History endpoint and
+CSV export.
 
 ## Install
 
@@ -86,13 +86,13 @@ Each entry is stored in the audit collection. The collection has these columns:
 
 These fields hold JSON:
 
-| Field     | Content                                                                                                                                                                                                                                                  |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `actor`   | `{ id, collection, email, name, keyName, type, roles }`. `roles` is a list of strings taken from the user's `roles` field.                                                                                                                               |
-| `state`   | `{ before, after }`, each `{ status, versionNumber }` or `null`. `status` is `_status`; `versionNumber` comes from `versionField`.                                                                                                                       |
-| `changes` | A list of changes. A field change is `{ kind: 'field', path, label, before, after, truncated? }`; a secret change is `{ kind: 'secret', path, label }`; a block change records `op` (`added`, `edited`, `moved`, `removed`) with its block and position. |
-| `request` | `{ id, headers, ip, location: { country, city }, method, path, status, userAgent }`. See [Request details](#request-details).                                                                                                                            |
-| `error`   | `{ name, message, status }` for failed and refused actions, or `null` for a success.                                                                                                                                                                     |
+| Field     | Content                                                                                                                                                                                                                                                                                             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actor`   | `{ id, collection, email, name, keyName, type, roles }`. `roles` is a list of strings taken from the user's `roles` field.                                                                                                                                                                          |
+| `state`   | `{ before, after }`, each `{ status, versionNumber }` or `null`. `status` is `_status`; `versionNumber` comes from `versionField`.                                                                                                                                                                  |
+| `changes` | A list of changes. A field change is `{ kind: 'field', path, label, before, after, truncated? }`; a secret change is `{ kind: 'secret', path, label }`; a block change records `op` (`added`, `edited`, `moved`, `removed`) with its block and position. See [describe](#describe) for every field. |
+| `request` | `{ id, headers, ip, location: { country, city }, method, path, status, userAgent }`. See [Request details](#request-details).                                                                                                                                                                       |
+| `error`   | `{ name, message, status }` for failed and refused actions, or `null` for a success.                                                                                                                                                                                                                |
 
 Deleted records have an empty `changes` list and `state.after` is `null`.
 
@@ -122,8 +122,11 @@ Deleted records have an empty `changes` list and `state.after` is `null`.
 | `refused` | The action was rejected before it completed, with status 400, 401, 403 or 423 (validation, auth or access). |
 | `failed`  | The action raised any other error.                                                                          |
 
-Refused and failed entries are written for REST requests only. GraphQL and Local API errors are not
-recorded yet.
+Refused and failed entries are written for REST and GraphQL requests. GraphQL entries have
+`context: 'graphql'`, follow the same rules, and are matched by mutation name; read queries and the
+auth mutations other than login are not recorded. Local API calls (`payload.create`,
+`payload.update` and so on) that throw are not recorded, because Payload does not run `afterError`
+hooks for them: the error goes to the caller, who can write an entry with `writeAuditEvent`.
 
 ### Request details
 
@@ -267,10 +270,12 @@ A change is one of:
 - `{ kind: 'field', path, label, before, after, truncated?: true }` for a changed value.
 - `{ kind: 'secret', path, label }` for a changed secret. History shows `Label: ******** → ********`
   and the values are never stored.
-- `{ kind: 'block', op, blockId, blockType, box, group, before?, after?, from?, to?, truncated?: true }`
+- `{ kind: 'block', op, blockId, blockType, box, group, before?, after?, from?, to?, fromBox?, fromGroup?, truncated?: true }`
   for a block that was added, edited, moved or removed. `op` is `'added'`, `'edited'`, `'moved'` or
   `'removed'`; `box` is `{ key, label, number }` and identifies the block's position; `group` is
-  `{ index, name }` or `null`; `from` and `to` are numbers when a block moves.
+  `{ index, name }` or `null`; `from` and `to` are the block's 1-based positions before and after when
+  a block moves; `fromBox` (a `BlockRef`) and `fromGroup` (`{ index, name }` or `null`) are the box and
+  group row the block was in before, present only when they differ from `box` and `group`.
 
 Return `[]` when nothing changed; returning `undefined` is treated as "use the default diff". The
 built-in diff is also exported as `diffFields(before, after, options)`.

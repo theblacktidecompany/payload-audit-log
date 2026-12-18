@@ -66,3 +66,17 @@ export const contextLabel = (value: null | string | undefined): string =>
   lookup(CONTEXT_LABELS, value)
 export const actorTypeLabel = (value: null | string | undefined): string =>
   lookup(ACTOR_TYPE_LABELS, value)
+
+/** A field key as sentence-case words: `imageAlt` becomes "Image alt", `url2` "Url 2". */
+export function fieldLabel(key: string): string {
+  const words = key
+    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .replace(/(\p{L})(\p{N})/gu, '$1 $2')
+    .replace(/(\p{N})(\p{L})/gu, '$1 $2')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+  const text = words.join(' ')
+  return text ? text[0].toUpperCase() + text.slice(1) : ''
+}
