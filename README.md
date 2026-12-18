@@ -39,23 +39,23 @@ always refuses create, update and delete.
 
 ### Options
 
-| Option              | Type                                                                   | Default                                   | Description                                                                                                                                                                                           |
-| ------------------- | ---------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `collections`       | `string[]`                                                             | required                                  | Slugs of the collections to audit.                                                                                                                                                                    |
-| `read`              | `Access`                                                               | required                                  | Payload access function for reading audit entries.                                                                                                                                                    |
-| `admin`             | `CollectionConfig['admin']`                                            | Payload defaults                          | Admin options merged into the audit collection's admin config. The plugin's defaults set a description and `useAsTitle: 'resourceTitle'`.                                                             |
-| `apiKeyCollections` | `string[]`                                                             | `[]`                                      | Collections whose documents are API keys. Their users are recorded with actor type `api_key`, and they never receive History.                                                                         |
-| `apiPrefix`         | `null \| string`                                                       | `null`                                    | The API URL prefix, for example `/api`. Requests whose path starts with it are recorded with context `api`. When `null`, context falls back to `rest`, `admin`, `graphql` or `system` as appropriate. |
-| `authCollections`   | `string[]`                                                             | Audited collections with `auth: true`     | Auth collections to record sign-in and sign-out for. Defaults to every collection in `collections` that has auth enabled.                                                                             |
-| `describe`          | `(args: { after; before; collection }) => Change[] \| undefined`       | The built-in field diff                   | Returns your own readable change list for a record. Returning `undefined` falls back to the built-in `diffFields`. See [describe](#describe).                                                         |
-| `enabled`           | `boolean`                                                              | `true`                                    | Set to `false` to disable the plugin entirely.                                                                                                                                                        |
-| `historyTab`        | `boolean`                                                              | `true`                                    | Adds the History tab to audited records' edit views. Set to `false` to leave the edit views unchanged.                                                                                                |
-| `listView`          | `boolean`                                                              | `true`                                    | Uses the Audit log page as the audit collection's list view. Set to `false` to use Payload's default list view.                                                                                       |
-| `resourceKey`       | `(doc: Record<string, unknown>, collection: string) => null \| string` | No key (`null`)                           | Computes a stable business key for a record, such as its slug or order number, stored as `resourceKey`.                                                                                               |
-| `resourceTitle`     | `(doc: Record<string, unknown>, collection: string) => null \| string` | `title`, `name`, `email`, then `filename` | Computes the display title for a record, stored as `resourceTitle`.                                                                                                                                   |
-| `secretFields`      | `string[]`                                                             | `[]`                                      | Extra field names treated as secrets in addition to `SECRET_KEYS`. See [Secret handling](#secret-handling).                                                                                           |
-| `slug`              | `string`                                                               | `'audit-events'`                          | Collection slug for the audit entries. For Postgres, the table name is this slug with dashes replaced by underscores.                                                                                 |
-| `versionField`      | `null \| string`                                                       | `null`                                    | Name of a field holding a numeric version, recorded in `state.before.versionNumber` and `state.after.versionNumber`. The field is also ignored when diffing changes.                                  |
+| Option              | Type                                                                   | Default                                   | Description                                                                                                                                                                                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `collections`       | `string[]`                                                             | required                                  | Slugs of the collections to audit.                                                                                                                                                                                                                                                                                    |
+| `read`              | `Access`                                                               | required                                  | Payload access function for reading audit entries.                                                                                                                                                                                                                                                                    |
+| `admin`             | `CollectionConfig['admin']`                                            | Payload defaults                          | Admin options merged into the audit collection's admin config. The plugin's defaults set a description and `useAsTitle: 'resourceTitle'`.                                                                                                                                                                             |
+| `apiKeyCollections` | `string[]`                                                             | `[]`                                      | Collections whose documents are API keys. Their users are recorded with actor type `api_key`, and they never receive History.                                                                                                                                                                                         |
+| `apiPrefix`         | `null \| string`                                                       | `null`                                    | The URL prefix of your own custom API endpoints, for example `/api/custom`. REST requests whose path starts with it are recorded with context `api`, shown as "Custom API" in the admin. Do not set it to Payload's own REST route (`/api`), or every REST request becomes `api`. When `null`, no request gets `api`. |
+| `authCollections`   | `string[]`                                                             | Audited collections with `auth: true`     | Auth collections to record sign-in and sign-out for. Defaults to every collection in `collections` that has auth enabled.                                                                                                                                                                                             |
+| `describe`          | `(args: { after; before; collection }) => Change[] \| undefined`       | The built-in field diff                   | Returns your own readable change list for a record. Returning `undefined` falls back to the built-in `diffFields`. See [describe](#describe).                                                                                                                                                                         |
+| `enabled`           | `boolean`                                                              | `true`                                    | Set to `false` to disable the plugin entirely.                                                                                                                                                                                                                                                                        |
+| `historyTab`        | `boolean`                                                              | `true`                                    | Adds the History tab to audited records' edit views. Set to `false` to leave the edit views unchanged.                                                                                                                                                                                                                |
+| `listView`          | `boolean`                                                              | `true`                                    | Uses the Audit log page as the audit collection's list view. Set to `false` to use Payload's default list view.                                                                                                                                                                                                       |
+| `resourceKey`       | `(doc: Record<string, unknown>, collection: string) => null \| string` | No key (`null`)                           | Computes a stable business key for a record, such as its slug or order number, stored as `resourceKey`.                                                                                                                                                                                                               |
+| `resourceTitle`     | `(doc: Record<string, unknown>, collection: string) => null \| string` | `title`, `name`, `email`, then `filename` | Computes the display title for a record, stored as `resourceTitle`.                                                                                                                                                                                                                                                   |
+| `secretFields`      | `string[]`                                                             | `[]`                                      | Extra field names treated as secrets in addition to `SECRET_KEYS`. See [Secret handling](#secret-handling).                                                                                                                                                                                                           |
+| `slug`              | `string`                                                               | `'audit-events'`                          | Collection slug for the audit entries. For Postgres, the table name is this slug with dashes replaced by underscores.                                                                                                                                                                                                 |
+| `versionField`      | `null \| string`                                                       | `null`                                    | Name of a field holding a numeric version, recorded in `state.before.versionNumber` and `state.after.versionNumber`. The field is also ignored when diffing changes.                                                                                                                                                  |
 
 An app can skip recording a single operation by passing `context: { auditSkip: true }` to that
 Payload call. `auditSkip` is read from `req.context`, so pass it per call rather than setting it on a
@@ -69,20 +69,20 @@ collection is not listed in `apiKeyCollections`. Such callers never receive Hist
 
 Each entry is stored in the audit collection. The collection has these columns:
 
-| Field           | Type   | Content                                                          |
-| --------------- | ------ | ---------------------------------------------------------------- |
-| `action`        | select | What happened. See [Actions](#actions).                          |
-| `result`        | select | `success`, `refused` or `failed`. See [Results](#results).       |
-| `actorType`     | select | `user`, `api_key` or `system`.                                   |
-| `actorEmail`    | text   | The actor's email address, when there is one.                    |
-| `context`       | select | `admin`, `rest`, `graphql`, `api` or `system`.                   |
-| `resourceType`  | text   | The audited collection's slug.                                   |
-| `resourceId`    | text   | The record's ID.                                                 |
-| `resourceKey`   | text   | The value from the `resourceKey` option.                         |
-| `resourceTitle` | text   | The value from the `resourceTitle` option, or the default title. |
-| `requestId`     | text   | The request's `x-request-id` header, or a generated UUID.        |
-| `createdAt`     | date   | When the entry was written.                                      |
-| `updatedAt`     | date   | Payload timestamp. Entries cannot be updated through Payload.    |
+| Field           | Type   | Content                                                                   |
+| --------------- | ------ | ------------------------------------------------------------------------- |
+| `action`        | select | What happened. See [Actions](#actions).                                   |
+| `result`        | select | `success`, `refused` or `failed`. See [Results](#results).                |
+| `actorType`     | select | `user`, `api_key` or `system`.                                            |
+| `actorEmail`    | text   | The actor's email address, when there is one.                             |
+| `context`       | select | `admin`, `rest`, `graphql`, `api` or `system`. See [Contexts](#contexts). |
+| `resourceType`  | text   | The audited collection's slug.                                            |
+| `resourceId`    | text   | The record's ID.                                                          |
+| `resourceKey`   | text   | The value from the `resourceKey` option.                                  |
+| `resourceTitle` | text   | The value from the `resourceTitle` option, or the default title.          |
+| `requestId`     | text   | The request's `x-request-id` header, or a generated UUID.                 |
+| `createdAt`     | date   | When the entry was written.                                               |
+| `updatedAt`     | date   | Payload timestamp. Entries cannot be updated through Payload.             |
 
 These fields hold JSON:
 
@@ -127,6 +127,18 @@ Refused and failed entries are written for REST and GraphQL requests. GraphQL en
 auth mutations other than login are not recorded. Local API calls (`payload.create`,
 `payload.update` and so on) that throw are not recorded, because Payload does not run `afterError`
 hooks for them: the error goes to the caller, who can write an entry with `writeAuditEvent`.
+
+### Contexts
+
+| Context   | Label       | Meaning                                                                                   |
+| --------- | ----------- | ----------------------------------------------------------------------------------------- |
+| `admin`   | Admin panel | A REST request sent from the admin panel (its referer is under the admin route).          |
+| `rest`    | REST API    | Any other REST request.                                                                   |
+| `graphql` | GraphQL     | A GraphQL request.                                                                        |
+| `api`     | Custom API  | A REST request whose path starts with `apiPrefix`.                                        |
+| `system`  | System      | A Local API call (`payload.create`, `payload.update` and so on), or work with no request. |
+
+The admin shows the label; the stored value and the CSV export use the context value.
 
 ### Request details
 

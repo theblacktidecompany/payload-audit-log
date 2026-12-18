@@ -31,7 +31,7 @@ export const ACTOR_TYPE_LABELS: Record<ActorType, string> = {
 
 export const CONTEXT_LABELS: Record<Context, string> = {
   admin: 'Admin panel',
-  api: 'Local API',
+  api: 'Custom API',
   graphql: 'GraphQL',
   rest: 'REST API',
   system: 'System',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fieldLabel } from './labels.js'
+import { contextLabel, FIELD_OPTIONS, fieldLabel } from './labels.js'
 
 describe('fieldLabel', () => {
   it('humanises field keys', () => {
@@ -11,5 +11,13 @@ describe('fieldLabel', () => {
     expect(fieldLabel('título')).toBe('Título')
     expect(fieldLabel('imageÁlt')).toBe('Image ált')
     expect(fieldLabel('')).toBe('')
+  })
+})
+
+describe('contextLabel', () => {
+  it('labels the custom API context and its filter option', () => {
+    expect(contextLabel('api')).toBe('Custom API')
+    expect(contextLabel('system')).toBe('System')
+    expect(FIELD_OPTIONS.context?.api).toBe('Custom API')
   })
 })
