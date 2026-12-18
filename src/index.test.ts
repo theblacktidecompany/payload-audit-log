@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { AuditEntry } from './types.js'
 
-import { visiblePrevious } from './hooks.js'
+import { payloadAuthFieldNames, visiblePrevious } from './hooks.js'
 import { auditLogPlugin, SECRET_MASK, writeAuditEvent } from './index.js'
 
 const read = () => true
@@ -376,6 +376,7 @@ describe('afterChange', () => {
     const req = reqOf(payload)
     const collection = {
       slug: 'users',
+      auth: true,
       fields: [{ name: 'name', type: 'text' }],
     }
     await hook({
@@ -398,6 +399,134 @@ describe('afterChange', () => {
     const changes = create.mock.calls[0][0].data.changes
     expect(changes).toHaveLength(1)
     expect(changes[0]).toMatchObject({ after: 'B', before: 'A', kind: 'field', path: 'name' })
+  })
+
+  it('drops every Payload auth field on rename and passes clean docs to describe', async () => {
+    const { create, payload } = payloadOf()
+    let seen:
+      | {
+          after: Record<string, unknown>
+          before: null | Record<string, unknown>
+          collection: string
+        }
+      | undefined
+    const { find } = build({
+      describe: (args) => {
+        seen = args
+        return undefined
+      },
+    })
+    const hook = find('users').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'users',
+      auth: { maxLoginAttempts: 5, useAPIKey: true, verify: true },
+      fields: [{ name: 'name', type: 'text' }],
+    }
+    const authKeys = [
+      'hash',
+      'salt',
+      'sessions',
+      'resetPasswordToken',
+      'resetPasswordExpiration',
+      'resetPasswordRequestedAt',
+      'loginAttempts',
+      'lockUntil',
+      '_verified',
+      '_verificationToken',
+      'apiKey',
+      'apiKeyIndex',
+      'enableAPIKey',
+      'hasAPIKey',
+    ]
+    const previousDoc: Record<string, unknown> = { id: 1, name: 'A', email: 'a@example.com' }
+    const doc: Record<string, unknown> = { id: 1, name: 'B', email: 'a@example.com' }
+    for (const key of authKeys) {
+      previousDoc[key] = `before-${key}`
+      doc[key] = `after-${key}`
+    }
+    await hook({ collection, doc, operation: 'update', previousDoc, req })
+    const changes = create.mock.calls[0][0].data.changes
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({ after: 'B', before: 'A', kind: 'field', path: 'name' })
+    expect(seen).toBeDefined()
+    expect(seen!.before).toEqual({ id: 1, name: 'A', email: 'a@example.com' })
+    expect(seen!.after).toEqual({ id: 1, name: 'B', email: 'a@example.com' })
+    for (const key of authKeys) {
+      expect(seen!.before).not.toHaveProperty(key)
+      expect(seen!.after).not.toHaveProperty(key)
+    }
+  })
+
+  it('records consumer sessions and sessionNotes fields on a non-auth collection', async () => {
+    const { create, payload } = payloadOf()
+    const hook = build().find('posts').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'posts',
+      fields: [
+        {
+          name: 'sessions',
+          type: 'array',
+          fields: [{ name: 'value', type: 'text' }],
+        },
+        { name: 'sessionNotes', type: 'text' },
+      ],
+    }
+    await hook({
+      collection,
+      doc: { id: 1, sessionNotes: 'new notes', sessions: [{ value: 's2' }] },
+      operation: 'update',
+      previousDoc: { id: 1, sessionNotes: 'old notes', sessions: [{ value: 's1' }] },
+      req,
+    })
+    const changes = create.mock.calls[0][0].data.changes
+    expect(changes).toHaveLength(2)
+    expect(changes).toEqual(
+      expect.arrayContaining([
+        {
+          after: [{ value: 's2' }],
+          before: [{ value: 's1' }],
+          kind: 'field',
+          label: 'sessions',
+          path: 'sessions',
+        },
+        {
+          after: 'new notes',
+          before: 'old notes',
+          kind: 'field',
+          label: 'sessionNotes',
+          path: 'sessionNotes',
+        },
+      ]),
+    )
+  })
+
+  it('records a consumer sessions field on an auth collection with useSessions false', async () => {
+    const { create, payload } = payloadOf()
+    const hook = build().find('users').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'users',
+      auth: { useSessions: false },
+      fields: [{ name: 'sessions', type: 'array', fields: [] }],
+    }
+    await hook({
+      collection,
+      doc: { id: 1, sessions: [{ value: 's2' }] },
+      operation: 'update',
+      previousDoc: { id: 1, sessions: [{ value: 's1' }] },
+      req,
+    })
+    expect(create.mock.calls[0][0].data.changes).toEqual([
+      {
+        after: [{ value: 's2' }],
+        before: [{ value: 's1' }],
+        kind: 'field',
+        label: 'sessions',
+        path: 'sessions',
+      },
+    ])
   })
 
   it('ignores hidden API key secret fields on update', async () => {
@@ -498,8 +627,162 @@ describe('afterChange', () => {
     expect(seen!.before).toEqual({ id: 1, title: 'A' })
     expect(seen!.before).not.toHaveProperty('secret')
     expect(seen!.before).not.toHaveProperty('gone')
-    expect(seen!.after).toBe(doc)
+    expect(seen!.after).toEqual(doc)
+    expect(seen!.after).not.toBe(doc)
     expect(seen!.collection).toBe('posts')
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('records no change for unchanged relationships between ids and populated docs', async () => {
+    const { create, payload } = payloadOf()
+    const hook = build().find('posts').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'posts',
+      fields: [
+        { name: 'author', type: 'relationship', relationTo: 'users' },
+        { name: 'roles', type: 'relationship', hasMany: true, relationTo: 'roles' },
+        { name: 'related', type: 'relationship', relationTo: ['users', 'teams'] },
+        {
+          name: 'relatedMany',
+          type: 'relationship',
+          hasMany: true,
+          relationTo: ['users', 'teams'],
+        },
+        { name: 'cover', type: 'upload', relationTo: 'media' },
+        {
+          name: 'items',
+          type: 'array',
+          fields: [
+            { name: 'reviewer', type: 'relationship', relationTo: 'users' },
+            { name: 'tags', type: 'relationship', hasMany: true, relationTo: 'tags' },
+          ],
+        },
+        {
+          name: 'owner',
+          type: 'group',
+          fields: [{ name: 'user', type: 'relationship', relationTo: 'users' }],
+        },
+      ],
+    }
+    await hook({
+      collection,
+      doc: {
+        id: 1,
+        author: { id: 7, name: 'Ada' },
+        cover: { id: 'm1', filename: 'a.png' },
+        items: [
+          {
+            id: 'i1',
+            reviewer: { id: 7, name: 'Ada' },
+            tags: [{ id: 3, name: 'SME author' }],
+          },
+        ],
+        owner: { user: { id: 7, name: 'Ada' } },
+        related: { relationTo: 'users', value: { id: 7, name: 'Ada' } },
+        relatedMany: [{ relationTo: 'users', value: { id: 7, name: 'Ada' } }],
+        roles: [{ id: 3, name: 'SME author' }],
+      },
+      operation: 'update',
+      previousDoc: {
+        id: 1,
+        author: 7,
+        cover: 'm1',
+        items: [{ id: 'i1', reviewer: 7, tags: [3] }],
+        owner: { user: 7 },
+        related: { relationTo: 'users', value: 7 },
+        relatedMany: [{ relationTo: 'users', value: 7 }],
+        roles: [3],
+      },
+      req,
+    })
+    expect(create.mock.calls[0][0].data.changes).toEqual([])
+  })
+
+  it('records relationship ids on both sides when a relationship changes', async () => {
+    const { create, payload } = payloadOf()
+    const hook = build().find('posts').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'posts',
+      fields: [{ name: 'roles', type: 'relationship', hasMany: true, relationTo: 'roles' }],
+    }
+    await hook({
+      collection,
+      doc: {
+        id: 1,
+        roles: [
+          { id: 3, name: 'SME author' },
+          { id: 4, name: 'Other' },
+        ],
+      },
+      operation: 'update',
+      previousDoc: { id: 1, roles: [3] },
+      req,
+    })
+    expect(create.mock.calls[0][0].data.changes).toEqual([
+      { after: [3, 4], before: [3], kind: 'field', label: 'roles', path: 'roles' },
+    ])
+  })
+
+  it('passes normalised before and after to describe', async () => {
+    const { create, payload } = payloadOf()
+    let seen:
+      | {
+          after: Record<string, unknown>
+          before: null | Record<string, unknown>
+          collection: string
+        }
+      | undefined
+    const hook = build({
+      describe: (args) => {
+        seen = args
+        return []
+      },
+    }).find('posts').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'posts',
+      fields: [
+        { name: 'author', type: 'relationship', relationTo: 'users' },
+        { name: 'roles', type: 'relationship', hasMany: true, relationTo: 'roles' },
+        { name: 'related', type: 'relationship', relationTo: ['users', 'teams'] },
+      ],
+    }
+    const doc = {
+      id: 1,
+      author: { id: 7, name: 'Ada' },
+      related: { relationTo: 'users', value: { id: 7, name: 'Ada' } },
+      roles: [{ id: 3, name: 'SME author' }],
+    }
+    await hook({
+      collection,
+      doc,
+      operation: 'update',
+      previousDoc: {
+        id: 1,
+        author: 7,
+        related: { relationTo: 'users', value: 7 },
+        roles: [3],
+      },
+      req,
+    })
+    expect(seen).toEqual({
+      after: {
+        id: 1,
+        author: 7,
+        related: { relationTo: 'users', value: 7 },
+        roles: [3],
+      },
+      before: {
+        id: 1,
+        author: 7,
+        related: { relationTo: 'users', value: 7 },
+        roles: [3],
+      },
+      collection: 'posts',
+    })
+    expect(seen!.after).not.toBe(doc)
     expect(create).toHaveBeenCalledTimes(1)
   })
 })
@@ -551,6 +834,68 @@ describe('visiblePrevious', () => {
       named: { value: 1 },
       namedSecret: 'b',
     })
+  })
+})
+
+describe('payloadAuthFieldNames', () => {
+  const sorted = (names: Set<string>) => [...names].sort()
+
+  it('returns an empty set without auth', () => {
+    expect(payloadAuthFieldNames({})).toEqual(new Set())
+    expect(payloadAuthFieldNames({ auth: false })).toEqual(new Set())
+  })
+
+  it('includes the local auth defaults for auth true and never email or username', () => {
+    expect(sorted(payloadAuthFieldNames({ auth: true }))).toEqual(
+      [
+        'hash',
+        'salt',
+        'resetPasswordToken',
+        'resetPasswordExpiration',
+        'resetPasswordRequestedAt',
+        'loginAttempts',
+        'lockUntil',
+        'sessions',
+      ].sort(),
+    )
+  })
+
+  it('adds API key fields when useAPIKey is set', () => {
+    const names = payloadAuthFieldNames({ auth: { useAPIKey: true } })
+    expect(names.has('enableAPIKey')).toBe(true)
+    expect(names.has('apiKey')).toBe(true)
+    expect(names.has('apiKeyIndex')).toBe(true)
+    expect(names.has('hasAPIKey')).toBe(true)
+  })
+
+  it('adds verification fields when verify is set', () => {
+    const names = payloadAuthFieldNames({ auth: { verify: true } })
+    expect(names.has('_verified')).toBe(true)
+    expect(names.has('_verificationToken')).toBe(true)
+  })
+
+  it('omits account lock fields when maxLoginAttempts is 0', () => {
+    const names = payloadAuthFieldNames({ auth: { maxLoginAttempts: 0 } })
+    expect(names.has('loginAttempts')).toBe(false)
+    expect(names.has('lockUntil')).toBe(false)
+  })
+
+  it('omits sessions when useSessions is false', () => {
+    const names = payloadAuthFieldNames({ auth: { useSessions: false } })
+    expect(names.has('sessions')).toBe(false)
+  })
+
+  it('omits local fields when disableLocalStrategy is true', () => {
+    expect(payloadAuthFieldNames({ auth: { disableLocalStrategy: true } })).toEqual(new Set())
+  })
+
+  it('includes local fields when disableLocalStrategy enables fields', () => {
+    const names = payloadAuthFieldNames({
+      auth: { disableLocalStrategy: { enableFields: true } },
+    })
+    expect(names.has('hash')).toBe(true)
+    expect(names.has('salt')).toBe(true)
+    expect(names.has('sessions')).toBe(true)
   })
 })
 

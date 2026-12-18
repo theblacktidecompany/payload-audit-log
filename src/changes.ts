@@ -12,7 +12,6 @@ export const SECRET_KEYS: readonly string[] = [
   'apiKey',
   'apiKeyIndex',
   'enableAPIKey',
-  'sessions',
   'loginAttempts',
   'lockUntil',
 ]
