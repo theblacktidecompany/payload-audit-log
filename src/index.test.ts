@@ -630,6 +630,7 @@ describe('afterError over GraphQL', () => {
       fieldKey?: string
       message?: string
       noNodes?: boolean
+      noPath?: boolean
       path?: null | unknown[]
       variables?: unknown
     } = {},
@@ -660,7 +661,7 @@ describe('afterError over GraphQL', () => {
         opts.message ?? (originalError instanceof Error ? originalError.message : 'GraphQL error'),
       nodes: opts.noNodes === true ? undefined : field ? [field] : [],
       originalError,
-      ...('path' in opts ? { path: opts.path } : { path: [key] }),
+      ...(opts.noPath === true ? {} : { path: 'path' in opts ? opts.path : [key] }),
     }
     await hook({ context: {}, error, req })
     return { create, payload, req }
@@ -780,6 +781,11 @@ describe('afterError over GraphQL', () => {
       noNodes: true,
     })
     expect(noNodes.create).not.toHaveBeenCalled()
+
+    const noPath = await runGql('mutation { updatePost(id: 1) { id } }', new Error('nope'), {
+      noPath: true,
+    })
+    expect(noPath.create).not.toHaveBeenCalled()
 
     const own = await runGql(
       'mutation { updateAuditEvent(id: 1, data: { action: "x" }) { id } }',

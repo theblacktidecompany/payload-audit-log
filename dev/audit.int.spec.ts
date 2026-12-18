@@ -399,6 +399,19 @@ describe('a write that fails over GraphQL', () => {
     ).totalDocs
     expect(after).toBe(before)
   })
+
+  test('a mutation validation error adds no entry', async () => {
+    const before = (
+      await payload.find({ collection: 'audit-events', limit: 1, overrideAccess: true })
+    ).totalDocs
+
+    await gql('mutation { updatePost(data: { title: "x" }) { id } }')
+
+    const after = (
+      await payload.find({ collection: 'audit-events', limit: 1, overrideAccess: true })
+    ).totalDocs
+    expect(after).toBe(before)
+  })
 })
 
 describe('transactions probe', () => {

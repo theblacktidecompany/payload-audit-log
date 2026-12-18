@@ -93,16 +93,27 @@ describe('failedMutationOf', () => {
     expect(failed?.args).toHaveLength(1)
   })
 
+  it('returns null when path is missing or not a single string', () => {
+    const field = fieldsOf('mutation { updatePost(id: 1) { id } }')[0]
+    expect(failedMutationOf({ nodes: [field] })).toBeNull()
+    expect(failedMutationOf({ nodes: [field], path: [0] })).toBeNull()
+  })
+
   it('returns null for nested paths and malformed errors', () => {
     const field = fieldsOf('mutation { updatePost(id: 1) { id } }')[0]
     expect(failedMutationOf({ nodes: [field], path: ['updatePost', 'author'] })).toBeNull()
     expect(failedMutationOf({})).toBeNull()
     expect(failedMutationOf(null)).toBeNull()
-    expect(failedMutationOf({ nodes: [{ arguments: [], kind: 'Field' }] })).toBeNull()
-    expect(failedMutationOf({ nodes: [{ name: { value: 'x' }, kind: 'Field' }] })).toBeNull()
+    expect(
+      failedMutationOf({ nodes: [{ arguments: [], kind: 'Field' }], path: ['updatePost'] }),
+    ).toBeNull()
+    expect(
+      failedMutationOf({ nodes: [{ name: { value: 'x' }, kind: 'Field' }], path: ['updatePost'] }),
+    ).toBeNull()
     expect(
       failedMutationOf({
         nodes: [{ name: { value: 'x' }, arguments: [], kind: 'FragmentSpread' }],
+        path: ['updatePost'],
       }),
     ).toBeNull()
   })

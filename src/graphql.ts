@@ -139,10 +139,8 @@ export function failedMutationOf(error: unknown): { args: unknown[]; name: strin
   if (!isPlainObject(error)) {
     return null
   }
-  if (error.path !== undefined && error.path !== null) {
-    if (!Array.isArray(error.path) || error.path.length !== 1) {
-      return null
-    }
+  if (!Array.isArray(error.path) || error.path.length !== 1 || typeof error.path[0] !== 'string') {
+    return null
   }
   if (!Array.isArray(error.nodes) || error.nodes.length === 0) {
     return null
