@@ -140,4 +140,106 @@ describe('ChangeList', () => {
       expect(html).toContain('moved text</span>')
     }
   })
+
+  it('shows the word diff of a changed text field in an edited block', () => {
+    const html = render([
+      block({
+        after: {
+          id: 'b1',
+          blockType: 'text',
+          body: 'the slow fox',
+          caption: 'same',
+        },
+        before: {
+          id: 'b1',
+          blockType: 'text',
+          body: 'the quick fox',
+          caption: 'same',
+        },
+        op: 'edited',
+      }),
+    ])
+    expect(html).toContain('Box 1.2: edited text')
+    expect(html).toContain('Body')
+    expect(html).toContain('<del')
+    expect(html).toContain('quick')
+    expect(html).toContain('<ins')
+    expect(html).toContain('slow')
+    expect(html).not.toContain('Caption')
+    expect(html).not.toContain('>id<')
+    expect(html).not.toContain('Block type')
+  })
+
+  it('shows before → after for a value without spaces', () => {
+    const html = render([
+      block({
+        after: { level: 2 },
+        before: { level: 1 },
+        op: 'edited',
+      }),
+    ])
+    expect(html).toContain('Level: 1 → 2')
+  })
+
+  it('lists a field present on one side only', () => {
+    const html = render([
+      block({
+        after: { alt: 'x' },
+        before: {},
+        op: 'edited',
+      }),
+    ])
+    expect(html).toContain('Alt: empty → x')
+  })
+
+  it('renders only the line for a non-object before', () => {
+    const cases = [
+      { after: { body: 'x' }, before: 'text' },
+      { after: { body: 'x' }, before: null },
+      { after: [1], before: { body: 'x' } },
+    ]
+    for (const fields of cases) {
+      const html = render([block({ ...fields, op: 'edited' })])
+      expect(html).toContain('edited text</span>')
+      expect(html.split('<ul').length - 1).toBe(1)
+    }
+  })
+
+  it('renders only the line when no block field changed', () => {
+    const html = render([
+      block({
+        after: { id: 'b2', blockType: 'text' },
+        before: { id: 'b1', blockType: 'text' },
+        op: 'edited',
+      }),
+    ])
+    expect(html.split('<ul').length - 1).toBe(1)
+  })
+
+  it('hides a secret masked on both sides and keeps Shortened', () => {
+    const html = render([
+      block({
+        after: { body: 'a c', token: SECRET_MASK },
+        before: { body: 'a b', token: SECRET_MASK },
+        op: 'edited',
+        truncated: true,
+      }),
+    ])
+    expect(html).toContain('Shortened')
+    expect(html).toContain('Body')
+    expect(html).not.toContain('Token')
+  })
+
+  it('does not list fields for added or removed blocks', () => {
+    for (const op of ['added', 'removed'] as const) {
+      const html = render([
+        block({
+          after: { body: 'b' },
+          before: { body: 'a' },
+          op,
+        }),
+      ])
+      expect(html.split('<ul').length - 1).toBe(1)
+    }
+  })
 })
