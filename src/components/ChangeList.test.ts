@@ -112,6 +112,11 @@ describe('ChangeList', () => {
     expect(html).toContain('Box 1.2: moved text</span>')
   })
 
+  it('keeps the 0.1.0 group text for a string index', () => {
+    const html = render([block({ group: { name: 'Look-fors', index: '2' }, op: 'moved' })])
+    expect(html).toContain('Box 1.2, Look-fors 2: moved text</span>')
+  })
+
   it('falls back to the line without the move for a malformed fromBox', () => {
     const malformed = ['Box 1.1', [], { label: 'x' }, { number: 5 }]
     for (const fromBox of malformed) {

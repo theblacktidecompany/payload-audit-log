@@ -71,8 +71,11 @@ function validGroup(group: unknown): { index: number; name: string } | null {
 }
 
 function groupText(group: unknown): string {
-  const valid = validGroup(group)
-  return valid ? `, ${valid.name} ${valid.index}` : ''
+  if (!group || typeof group !== 'object') {
+    return ''
+  }
+  const { name, index } = group as { index?: unknown; name?: unknown }
+  return typeof name === 'string' ? `, ${name} ${String(index)}` : ''
 }
 
 function moveText(change: Extract<Change, { kind: 'block' }>): null | string {
