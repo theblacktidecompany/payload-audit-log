@@ -23,6 +23,13 @@ type EditViews = NonNullable<
 export interface AuditLogPluginOptions {
   admin?: CollectionConfig['admin']
   apiKeyCollections?: string[]
+  /**
+   * The URL path prefix of the app's own custom API endpoints, for example
+   * `'/api/custom'`. REST requests whose path starts with it are recorded with
+   * context `'api'`, shown as "Custom API". Local API calls (`payload.create`
+   * and so on) are always recorded with context `'system'`. Default `null`: no
+   * request gets `'api'`.
+   */
   apiPrefix?: null | string
   authCollections?: string[]
   collections: string[]
