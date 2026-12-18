@@ -1,10 +1,10 @@
 # payload-audit-log
 
 An audit log for Payload CMS 3. The plugin records every successful change and every sign-in and
-sign-out, and records refused and failed REST requests, in an `audit-events` collection that can be
-read but not changed. GraphQL and Local API errors are not recorded yet. It also adds an Audit log
-page to the admin panel, a History tab to each audited record, and a JSON History endpoint and CSV
-export.
+sign-out, and records refused and failed REST and GraphQL writes, in an `audit-events` collection
+that can be read but not changed. Local API calls that throw are not recorded. It also adds an Audit
+log page to the admin panel, a History tab to each audited record, and a JSON History endpoint and
+CSV export.
 
 ## Install
 
@@ -122,8 +122,11 @@ Deleted records have an empty `changes` list and `state.after` is `null`.
 | `refused` | The action was rejected before it completed, with status 400, 401, 403 or 423 (validation, auth or access). |
 | `failed`  | The action raised any other error.                                                                          |
 
-Refused and failed entries are written for REST requests only. GraphQL and Local API errors are not
-recorded yet.
+Refused and failed entries are written for REST and GraphQL requests. GraphQL entries have
+`context: 'graphql'`, follow the same rules, and are matched by mutation name; read queries and the
+auth mutations other than login are not recorded. Local API calls (`payload.create`,
+`payload.update` and so on) that throw are not recorded, because Payload does not run `afterError`
+hooks for them: the error goes to the caller, who can write an entry with `writeAuditEvent`.
 
 ### Request details
 
