@@ -1,6 +1,6 @@
 {
   "name": "payload-audit-log",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Audit log with change history for Payload CMS",
   "license": "MIT",
   "type": "module",
