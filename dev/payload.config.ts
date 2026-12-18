@@ -11,6 +11,9 @@ import { buildConfig } from 'payload'
 import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 
+import { auditLogPlugin } from '../src/index.js'
+import { devUser } from './helpers/credentials.js'
+
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
@@ -53,7 +56,9 @@ const buildDatabase = async (): Promise<Config['db']> => {
   if (process.env.VITEST) {
     fs.rmSync(dbFile, { force: true })
   }
-  return sqliteAdapter({ client: { url: `file:${dbFile}` } })
+  // Payload's SQLite adapter runs without transactions unless `transactionOptions` is set, and
+  // then a failed save keeps its audit entry. Apps on SQLite must set it.
+  return sqliteAdapter({ client: { url: `file:${dbFile}` }, transactionOptions: {} })
 }
 
 const buildDevConfig = async () => {
@@ -68,7 +73,7 @@ const buildDevConfig = async () => {
       {
         slug: 'users',
         auth: true,
-        fields: [],
+        fields: [{ name: 'name', type: 'text' }],
       },
       {
         slug: 'posts',
@@ -76,6 +81,17 @@ const buildDevConfig = async () => {
           { name: 'title', type: 'text', required: true },
           { name: 'content', type: 'textarea' },
         ],
+        hooks: {
+          beforeChange: [
+            // Test-only: lets the integration tests drive a failed save.
+            ({ data }) => {
+              if (data?.title === 'boom') {
+                throw new Error('boom')
+              }
+              return data
+            },
+          ],
+        },
         trash: true,
         versions: { drafts: true },
       },
@@ -89,6 +105,74 @@ const buildDevConfig = async () => {
     ],
     db: await buildDatabase(),
     editor: lexicalEditor(),
+    plugins: [
+      auditLogPlugin({
+        collections: ['posts', 'media', 'users'],
+        read: ({ req }) => Boolean(req.user),
+      }),
+      // Test-only, and it must come after the audit plugin so its afterChange hook runs after the
+      // audit entry is written. It makes the save fail late, to prove the entry rolls back.
+      (config) => ({
+        ...config,
+        collections: (config.collections ?? []).map((collection) =>
+          collection.slug === 'posts'
+            ? {
+                ...collection,
+                hooks: {
+                  ...collection.hooks,
+                  afterChange: [
+                    ...(collection.hooks?.afterChange ?? []),
+                    ({ doc }) => {
+                      if (doc?.title === 'boom-late') {
+                        throw new Error('boom-late')
+                      }
+                      return doc
+                    },
+                    // Test-only: during a version restore, run a nested update on another collection
+                    // through the shared req to prove nested intents do not overwrite each other.
+                    async ({ doc, req }) => {
+                      const nestedUserId = req.context?.auditNestedUserId
+                      const nestedEmail = req.context?.auditNestedEmail
+                      if (
+                        req.context?.isRestoringVersion === true &&
+                        req.context?.auditNestedDone !== true &&
+                        (typeof nestedUserId === 'string' || typeof nestedUserId === 'number') &&
+                        typeof nestedEmail === 'string'
+                      ) {
+                        req.context.auditNestedDone = true
+                        await req.payload.update({
+                          id: nestedUserId,
+                          collection: 'users',
+                          data: { name: 'nested-update', email: nestedEmail },
+                          req,
+                        })
+                      }
+                      return doc
+                    },
+                  ],
+                },
+              }
+            : collection,
+        ),
+      }),
+    ],
+    // The e2e tests sign in as the dev user, so the dev server makes sure one exists.
+    onInit: async (payload) => {
+      if (process.env.VITEST) {
+        return
+      }
+      const existing = await payload.find({
+        collection: 'users',
+        limit: 1,
+        where: { email: { equals: devUser.email } },
+      })
+      if (existing.totalDocs === 0) {
+        await payload.create({
+          collection: 'users',
+          data: { email: devUser.email, password: devUser.password },
+        })
+      }
+    },
     secret: process.env.PAYLOAD_SECRET ?? 'dev-secret-not-for-production',
     sharp,
     typescript: {

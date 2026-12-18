@@ -40,3 +40,4 @@ next-env.d.ts
 /dev/media
 /dev/uploads
 dev/payload-types.ts
+dev/AGENTS.md
