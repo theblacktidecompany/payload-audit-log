@@ -69,6 +69,8 @@ export type Change =
       blockType: string
       box: BlockRef
       from?: number
+      fromBox?: BlockRef
+      fromGroup?: { index: number; name: string } | null
       group: { index: number; name: string } | null
       kind: 'block'
       op: 'added' | 'edited' | 'moved' | 'removed'

@@ -7,6 +7,18 @@ import type { Change } from '../types.js'
 import { SECRET_MASK } from '../changes.js'
 import { ChangeList } from './ChangeList.js'
 
+const block = (extra: Record<string, unknown>) =>
+  ({
+    blockId: 'b1',
+    blockType: 'text',
+    box: { key: 'b', label: '', number: 'Box 1.2' },
+    group: null,
+    kind: 'block',
+    ...extra,
+  }) as unknown as Change
+
+const render = (changes: Change[]) => renderToStaticMarkup(createElement(ChangeList, { changes }))
+
 describe('ChangeList', () => {
   it('renders a secret change as masked before and after values', () => {
     const changes = [{ kind: 'secret', label: 'Password', path: 'password' }] as Change[]
@@ -38,5 +50,89 @@ describe('ChangeList', () => {
     const html = renderToStaticMarkup(createElement(ChangeList, { changes: malformed }))
     expect(html).toContain('Block')
     expect(html).toContain('added text')
+  })
+
+  it('renders a move within a box with its positions', () => {
+    const html = render([block({ from: 2, op: 'moved', to: 3 })])
+    expect(html).toContain('Box 1.2: moved text from position 2 to 3')
+  })
+
+  it('renders a move from another box', () => {
+    const html = render([
+      block({
+        from: 1,
+        fromBox: { key: 'a', label: '', number: 'Box 1.1' },
+        op: 'moved',
+        to: 1,
+      }),
+    ])
+    expect(html).toContain('Box 1.2: moved text from Box 1.1')
+    expect(html).not.toContain('position')
+  })
+
+  it('renders a move from another box and group row', () => {
+    const html = render([
+      block({
+        fromBox: { key: 'a', label: '', number: 'Box 1.1' },
+        fromGroup: { name: 'Look-fors', index: 2 },
+        group: { name: 'Look-fors', index: 1 },
+        op: 'moved',
+      }),
+    ])
+    expect(html).toContain('Box 1.2, Look-fors 1: moved text from Box 1.1, Look-fors 2')
+  })
+
+  it('renders a move between group rows of the same box', () => {
+    const html = render([
+      block({
+        fromGroup: { name: 'Look-fors', index: 3 },
+        group: { name: 'Look-fors', index: 1 },
+        op: 'moved',
+      }),
+    ])
+    expect(html).toContain('Box 1.2, Look-fors 1: moved text from Box 1.2, Look-fors 3')
+  })
+
+  it('keeps edited and adds the move', () => {
+    const html = render([block({ from: 2, op: 'edited', to: 3 })])
+    expect(html).toContain('Box 1.2: edited text, moved from position 2 to 3')
+  })
+
+  it('leaves added and removed unchanged', () => {
+    const added = render([block({ from: 2, op: 'added', to: 3 })])
+    expect(added).toContain('Box 1.2: added text</span>')
+    expect(added).not.toContain('position')
+    const removed = render([block({ from: 2, op: 'removed', to: 3 })])
+    expect(removed).toContain('Box 1.2: removed text</span>')
+    expect(removed).not.toContain('position')
+  })
+
+  it('renders a 0.1.0 moved entry exactly as before', () => {
+    const html = render([block({ op: 'moved' })])
+    expect(html).toContain('Box 1.2: moved text</span>')
+  })
+
+  it('falls back to the line without the move for a malformed fromBox', () => {
+    const malformed = ['Box 1.1', [], { label: 'x' }, { number: 5 }]
+    for (const fromBox of malformed) {
+      const html = render([block({ fromBox, op: 'moved' })])
+      expect(html).toContain('Box 1.2: moved text</span>')
+      const withPositions = render([block({ from: 2, fromBox, op: 'moved', to: 3 })])
+      expect(withPositions).toContain('moved text from position 2 to 3')
+    }
+  })
+
+  it('ignores unusable positions', () => {
+    const unusable = [
+      { from: 2, to: 2 },
+      { from: 0, to: 1 },
+      { from: '2', to: '3' },
+      { from: 1.5, to: 2 },
+      { from: 2 },
+    ]
+    for (const positions of unusable) {
+      const html = render([block({ ...positions, op: 'moved' })])
+      expect(html).toContain('moved text</span>')
+    }
   })
 })

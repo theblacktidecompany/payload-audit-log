@@ -86,13 +86,13 @@ Each entry is stored in the audit collection. The collection has these columns:
 
 These fields hold JSON:
 
-| Field     | Content                                                                                                                                                                                                                                                  |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `actor`   | `{ id, collection, email, name, keyName, type, roles }`. `roles` is a list of strings taken from the user's `roles` field.                                                                                                                               |
-| `state`   | `{ before, after }`, each `{ status, versionNumber }` or `null`. `status` is `_status`; `versionNumber` comes from `versionField`.                                                                                                                       |
-| `changes` | A list of changes. A field change is `{ kind: 'field', path, label, before, after, truncated? }`; a secret change is `{ kind: 'secret', path, label }`; a block change records `op` (`added`, `edited`, `moved`, `removed`) with its block and position. |
-| `request` | `{ id, headers, ip, location: { country, city }, method, path, status, userAgent }`. See [Request details](#request-details).                                                                                                                            |
-| `error`   | `{ name, message, status }` for failed and refused actions, or `null` for a success.                                                                                                                                                                     |
+| Field     | Content                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actor`   | `{ id, collection, email, name, keyName, type, roles }`. `roles` is a list of strings taken from the user's `roles` field.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `state`   | `{ before, after }`, each `{ status, versionNumber }` or `null`. `status` is `_status`; `versionNumber` comes from `versionField`.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `changes` | A list of changes. A field change is `{ kind: 'field', path, label, before, after, truncated? }`; a secret change is `{ kind: 'secret', path, label }`; a block change records `op` (`added`, `edited`, `moved`, `removed`) with its block and position. For a block change, `from` and `to` are the block's 1-based positions before and after; `fromBox` (a `BlockRef`) and `fromGroup` (`{ index, name }` or `null`) are the box and group row the block was in before, present only when they differ from `box` and `group`. |
+| `request` | `{ id, headers, ip, location: { country, city }, method, path, status, userAgent }`. See [Request details](#request-details).                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `error`   | `{ name, message, status }` for failed and refused actions, or `null` for a success.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 Deleted records have an empty `changes` list and `state.after` is `null`.
 
@@ -267,10 +267,12 @@ A change is one of:
 - `{ kind: 'field', path, label, before, after, truncated?: true }` for a changed value.
 - `{ kind: 'secret', path, label }` for a changed secret. History shows `Label: ******** → ********`
   and the values are never stored.
-- `{ kind: 'block', op, blockId, blockType, box, group, before?, after?, from?, to?, truncated?: true }`
+- `{ kind: 'block', op, blockId, blockType, box, group, before?, after?, from?, to?, fromBox?, fromGroup?, truncated?: true }`
   for a block that was added, edited, moved or removed. `op` is `'added'`, `'edited'`, `'moved'` or
   `'removed'`; `box` is `{ key, label, number }` and identifies the block's position; `group` is
-  `{ index, name }` or `null`; `from` and `to` are numbers when a block moves.
+  `{ index, name }` or `null`; `from` and `to` are the block's 1-based positions before and after when
+  a block moves; `fromBox` (a `BlockRef`) and `fromGroup` (`{ index, name }` or `null`) are the box and
+  group row the block was in before, present only when they differ from `box` and `group`.
 
 Return `[]` when nothing changed; returning `undefined` is treated as "use the default diff". The
 built-in diff is also exported as `diffFields(before, after, options)`.

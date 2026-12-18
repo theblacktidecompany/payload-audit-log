@@ -49,22 +49,78 @@ const OPS = {
   removed: 'removed',
 } as const
 
+function boxHeading(box: unknown): string {
+  if (!box || typeof box !== 'object' || Array.isArray(box)) {
+    return ''
+  }
+  const { label, number } = box as { label?: unknown; number?: unknown }
+  return [number, label]
+    .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    .join(' ')
+}
+
+function validGroup(group: unknown): { index: number; name: string } | null {
+  if (!group || typeof group !== 'object' || Array.isArray(group)) {
+    return null
+  }
+  const { name, index } = group as { index?: unknown; name?: unknown }
+  if (typeof name !== 'string' || typeof index !== 'number') {
+    return null
+  }
+  return { name, index }
+}
+
+function groupText(group: unknown): string {
+  const valid = validGroup(group)
+  return valid ? `, ${valid.name} ${valid.index}` : ''
+}
+
+function moveText(change: Extract<Change, { kind: 'block' }>): null | string {
+  const fromBox = change.fromBox
+  const fromBoxValid =
+    Boolean(fromBox) &&
+    typeof fromBox === 'object' &&
+    !Array.isArray(fromBox) &&
+    typeof (fromBox as { number?: unknown }).number === 'string' &&
+    (fromBox as { number: string }).number.length > 0
+  const fromGroupValid = change.fromGroup === null || validGroup(change.fromGroup) !== null
+  if (fromBoxValid || fromGroupValid) {
+    const box = fromBoxValid ? fromBox : change.box
+    const group = fromGroupValid ? change.fromGroup : change.group
+    return `from ${boxHeading(box) || 'Block'}${groupText(group)}`
+  }
+  const { from, to } = change
+  if (
+    typeof from === 'number' &&
+    typeof to === 'number' &&
+    Number.isInteger(from) &&
+    Number.isInteger(to) &&
+    from > 0 &&
+    to > 0 &&
+    from !== to
+  ) {
+    return `from position ${from} to ${to}`
+  }
+  return null
+}
+
 function blockText(change: Extract<Change, { kind: 'block' }>): string {
-  const box = change.box as { label?: unknown; number?: unknown } | null | undefined
-  const boxLabel =
-    box && typeof box === 'object'
-      ? [box.number, box.label]
-          .filter((part): part is string => typeof part === 'string' && part.length > 0)
-          .join(' ')
-      : ''
-  const heading = boxLabel || 'Block'
-  const group =
-    change.group && typeof change.group === 'object' && typeof change.group.name === 'string'
-      ? `, ${change.group.name} ${String(change.group.index)}`
-      : ''
+  const heading = boxHeading(change.box) || 'Block'
+  const group = groupText(change.group)
   const op = OPS[change.op] ?? 'changed'
   const type = typeof change.blockType === 'string' && change.blockType ? change.blockType : 'block'
-  return `${heading}${group}: ${op} ${type}`
+  const line = `${heading}${group}: ${op} ${type}`
+  const move = moveText(change)
+  if (!move) {
+    return line
+  }
+  if (change.op === 'moved') {
+    return `${line} ${move}`
+  }
+  if (change.op === 'edited') {
+    return `${line}, moved ${move}`
+  }
+  return line
 }
 
 function Item({ change }: { change: Change }) {
