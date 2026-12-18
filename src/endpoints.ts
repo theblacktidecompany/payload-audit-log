@@ -181,7 +181,7 @@ export function exportEndpoint(options: EndpointOptions): Endpoint {
           page,
           req,
           select: EXPORT_SELECT,
-          sort: '-createdAt',
+          sort: ['-createdAt', '-id'],
           where,
         })
         if (typeof result.totalDocs === 'number' && result.totalDocs > EXPORT_LIMIT) {

@@ -233,7 +233,7 @@ describe('export endpoint', () => {
       page: 1,
       req,
       select: EXPORT_SELECT,
-      sort: '-createdAt',
+      sort: ['-createdAt', '-id'],
       where,
     })
     expect(EXPORT_SELECT).toEqual({

@@ -108,6 +108,27 @@ describe('diffFields', () => {
     expect(JSON.stringify(changes)).not.toMatch(/h1|h2/)
   })
 
+  it('ignores nested secrets going from null or empty to set', () => {
+    expect(diffFields({ a: { token: null } }, { a: { token: 'x' } })).toEqual([])
+    expect(diffFields({ a: { token: '' } }, { a: { token: 'x' } })).toEqual([])
+  })
+
+  it('reports a non-secret change next to a nested secret change', () => {
+    const changes = diffFields(
+      { a: { name: 'old', token: null } },
+      { a: { name: 'new', token: 'x' } },
+    )
+    expect(changes).toEqual([
+      {
+        after: { name: 'new', token: SECRET_MASK },
+        before: { name: 'old', token: null },
+        kind: 'field',
+        label: 'a',
+        path: 'a',
+      },
+    ])
+  })
+
   it('reports every non-empty field on create', () => {
     const changes = diffFields(null, {
       id: 1,

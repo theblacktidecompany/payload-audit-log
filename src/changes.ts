@@ -126,8 +126,25 @@ const isEmpty = (value: unknown): boolean =>
     !Array.isArray(value) &&
     Object.keys(value).length === 0)
 
+const fingerprintWalk = (node: unknown, secrets: readonly string[]): unknown => {
+  if (Array.isArray(node)) {
+    return node.map((child) => fingerprintWalk(child, secrets))
+  }
+  if (node !== null && typeof node === 'object') {
+    if (node instanceof Date) {
+      return new Date(node.getTime())
+    }
+    const out: Record<string, unknown> = {}
+    for (const [key, child] of Object.entries(node)) {
+      out[key] = isSecretKey(key, secrets) ? SECRET_MASK : fingerprintWalk(child, secrets)
+    }
+    return out
+  }
+  return node
+}
+
 const fingerprint = (value: unknown, secrets: readonly string[]): string | undefined =>
-  JSON.stringify(redactSecrets(value === undefined ? null : value, secrets))
+  JSON.stringify(fingerprintWalk(value === undefined ? null : value, secrets))
 
 export function diffFields(
   before: null | Record<string, unknown>,
