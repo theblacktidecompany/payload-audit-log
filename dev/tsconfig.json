@@ -17,8 +17,8 @@
     "baseUrl": "./",
     "paths": {
       "@payload-config": ["./payload.config.ts"],
-      "@theblacktidecompany/payload-audit-log": ["../src/index.ts"],
-      "@theblacktidecompany/payload-audit-log/client": ["../src/exports/client.ts"]
+      "payload-audit-log": ["../src/index.ts"],
+      "payload-audit-log/client": ["../src/exports/client.ts"]
     },
     "noEmit": true,
     "emitDeclarationOnly": false

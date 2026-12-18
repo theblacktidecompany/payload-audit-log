@@ -133,7 +133,7 @@ describe('plugin config', () => {
   it('registers the list view and History tab, and omits them when off', () => {
     const on = build()
     expect(on.find('audit-events').admin?.components?.views?.list).toEqual({
-      Component: '@theblacktidecompany/payload-audit-log/client#AuditLogList',
+      Component: 'payload-audit-log/client#AuditLogList',
     })
     const edit = on.find('posts').admin?.components?.views?.edit as unknown as Record<
       string,
@@ -142,7 +142,7 @@ describe('plugin config', () => {
     expect(edit.auditHistory).toEqual({
       Component: {
         clientProps: { auditSlug: 'audit-events' },
-        path: '@theblacktidecompany/payload-audit-log/client#RecordHistory',
+        path: 'payload-audit-log/client#RecordHistory',
       },
       path: '/history',
       tab: { href: '/history', label: 'History' },

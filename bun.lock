@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@theblacktidecompany/payload-audit-log",
+      "name": "payload-audit-log",
       "devDependencies": {
         "@axe-core/playwright": "4.10.2",
         "@changesets/cli": "2.29.7",

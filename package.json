@@ -1,5 +1,5 @@
 {
-  "name": "@theblacktidecompany/payload-audit-log",
+  "name": "payload-audit-log",
   "version": "0.1.0",
   "description": "Audit log with change history for Payload CMS",
   "license": "MIT",

@@ -1,4 +1,4 @@
-# @theblacktidecompany/payload-audit-log
+# payload-audit-log
 
 An audit log for Payload CMS 3. The plugin records every successful change and every sign-in and
 sign-out, and records refused and failed REST requests, in an `audit-events` collection that can be
@@ -9,7 +9,7 @@ export.
 ## Install
 
 ```sh
-bun add @theblacktidecompany/payload-audit-log
+bun add payload-audit-log
 ```
 
 ## Usage
@@ -17,7 +17,7 @@ bun add @theblacktidecompany/payload-audit-log
 Add the plugin to your Payload config:
 
 ```ts
-import { auditLogPlugin } from '@theblacktidecompany/payload-audit-log'
+import { auditLogPlugin } from 'payload-audit-log'
 import { buildConfig } from 'payload'
 
 export default buildConfig({
@@ -215,7 +215,7 @@ Run the statements in a Payload migration:
 ```ts
 import type { MigrateDownArgs, MigrateUpArgs } from '@payloadcms/db-postgres'
 import { sql } from '@payloadcms/db-postgres'
-import { appendOnlySQL, dropAppendOnlySQL } from '@theblacktidecompany/payload-audit-log'
+import { appendOnlySQL, dropAppendOnlySQL } from 'payload-audit-log'
 
 export async function up({ db }: MigrateUpArgs): Promise<void> {
   for (const statement of appendOnlySQL('audit_events')) {
@@ -284,8 +284,8 @@ environments record it with `writeAuditEvent`. The helper takes the Payload inst
 ```ts
 import type { Payload, PayloadRequest } from 'payload'
 
-import type { AuditEntry } from '@theblacktidecompany/payload-audit-log'
-import { writeAuditEvent } from '@theblacktidecompany/payload-audit-log'
+import type { AuditEntry } from 'payload-audit-log'
+import { writeAuditEvent } from 'payload-audit-log'
 
 export async function recordPromotion(payload: Payload, req: PayloadRequest): Promise<void> {
   const entry: AuditEntry = {
@@ -359,7 +359,7 @@ fails as well.
 
 ## Screens
 
-The plugin registers client components from `@theblacktidecompany/payload-audit-log/client`:
+The plugin registers client components from `payload-audit-log/client`:
 
 - **Audit log page.** The audit collection's list view, at `/admin/collections/<slug>`. It lists
   every entry newest first, 20 per page, with filters for action, result, actor email, actor type,
