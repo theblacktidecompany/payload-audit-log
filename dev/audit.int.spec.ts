@@ -326,7 +326,9 @@ describe('a write that fails over GraphQL', () => {
     const before = await entriesFor(post.id)
     expect(before).toHaveLength(1)
 
-    await gql(`mutation { updatePost(id: ${post.id}, data: { title: "changed" }) { id } }`)
+    await gql(
+      `mutation { updatePost(id: ${JSON.stringify(post.id)}, data: { title: "changed" }) { id } }`,
+    )
 
     const fresh = (await entriesFor(post.id)).slice(before.length)
     expect(fresh).toHaveLength(1)
@@ -348,7 +350,7 @@ describe('a write that fails over GraphQL', () => {
     expect(before).toHaveLength(1)
 
     await gql(
-      `mutation { updatePost(id: ${post.id}, data: { title: "boom" }) { id } }`,
+      `mutation { updatePost(id: ${JSON.stringify(post.id)}, data: { title: "boom" }) { id } }`,
       undefined,
       token,
     )
