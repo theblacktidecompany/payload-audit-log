@@ -111,6 +111,25 @@ describe('audit entries from the local API', () => {
     expect(text).not.toContain('"hash"')
   })
 
+  test('a user rename records only the name change', async () => {
+    const email = `${unique('rename')}@example.com`
+    const user = await payload.create({
+      collection: 'users',
+      data: { name: 'Before', email, password: 'test-password' },
+    })
+    await payload.update({ id: user.id, collection: 'users', data: { name: 'After' } })
+    const entries = await entriesFor(user.id, 'users')
+    const latest = entries[entries.length - 1]
+    expect(latest).toBeDefined()
+    expect(latest.changes).toHaveLength(1)
+    expect(latest.changes[0]).toMatchObject({
+      after: 'After',
+      before: 'Before',
+      kind: 'field',
+      path: 'name',
+    })
+  })
+
   test('trash then restore give trashed then restored_from_trash', async () => {
     const post = await payload.create({
       collection: 'posts',

@@ -152,7 +152,58 @@ export function historyEndpoint(options: EndpointOptions): Endpoint {
           and: [{ resourceType: { equals: resource } }, { resourceId: { equals: id } }],
         },
       })
-      return Response.json({ docs: result.docs, limit, page, totalDocs: result.totalDocs })
+      type AuditDoc = { id: number | string } & Record<string, unknown>
+      const docs = result.docs as unknown as AuditDoc[]
+      const withoutRequest = (doc: AuditDoc): AuditDoc => {
+        const copy = { ...doc }
+        delete copy.request
+        return copy
+      }
+      let access: unknown
+      try {
+        access = await options.read({ req })
+      } catch {
+        access = false
+      }
+      if (!access) {
+        return Response.json({
+          docs: docs.map(withoutRequest),
+          limit,
+          page,
+          totalDocs: result.totalDocs,
+        })
+      }
+      if (typeof access !== 'object' || access === null || docs.length === 0) {
+        return Response.json({ docs: result.docs, limit, page, totalDocs: result.totalDocs })
+      }
+      const ids = docs.map((doc) => doc.id)
+      let allowedIds: Set<unknown>
+      try {
+        const matching = await req.payload.find({
+          collection: options.slug,
+          depth: 0,
+          limit: docs.length,
+          overrideAccess: true,
+          pagination: false,
+          select: { id: true },
+          where: { and: [access as Where, { id: { in: ids } }] },
+        })
+        const matchingDocs = matching.docs as unknown as AuditDoc[]
+        allowedIds = new Set(matchingDocs.map((doc) => doc.id))
+      } catch {
+        return Response.json({
+          docs: docs.map(withoutRequest),
+          limit,
+          page,
+          totalDocs: result.totalDocs,
+        })
+      }
+      return Response.json({
+        docs: docs.map((doc) => (allowedIds.has(doc.id) ? doc : withoutRequest(doc))),
+        limit,
+        page,
+        totalDocs: result.totalDocs,
+      })
     },
     method: 'get',
     path: '/history/:resource/:id',

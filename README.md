@@ -387,7 +387,10 @@ The plugin registers client components from `payload-audit-log/client`:
 - **History tab.** Added to the edit view of every audited collection at `/history`. It shows the
   timeline of that record's entries, 20 at a time with a Load more button. The History link is
   offered for every audited record; a record the signed-in user cannot read has no entries. Set
-  `historyTab: false` to leave edit views unchanged.
+  `historyTab: false` to leave edit views unchanged. History shows who did what and the change list
+  to everyone who can read the record, but leaves out request details (IP address, browser,
+  location, headers) for callers without audit-log read access (the plugin's `read` option).
+  Callers with that access see the full entry.
 
 `AuditLogList` and `RecordHistory` are exported from `./client` if you want to mount them yourself.
 

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { AuditEntry } from './types.js'
 
+import { visiblePrevious } from './hooks.js'
 import { auditLogPlugin, SECRET_MASK, writeAuditEvent } from './index.js'
 
 const read = () => true
@@ -365,6 +366,190 @@ describe('afterChange', () => {
       action: 'deleted',
       changes: [],
       state: { after: null, before: { status: 'published' } },
+    })
+  })
+
+  it('records only the name change when renaming an auth user', async () => {
+    const { create, payload } = payloadOf()
+    const { find } = build()
+    const hook = find('users').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'users',
+      fields: [{ name: 'name', type: 'text' }],
+    }
+    await hook({
+      collection,
+      doc: { id: 1, name: 'B', email: 'a@example.com' },
+      operation: 'update',
+      previousDoc: {
+        id: 1,
+        name: 'A',
+        email: 'a@example.com',
+        hash: 'hash-value',
+        lockUntil: null,
+        loginAttempts: 0,
+        resetPasswordToken: 'token-value',
+        salt: 'salt-value',
+        sessions: [{ id: 'session-1' }],
+      },
+      req,
+    })
+    const changes = create.mock.calls[0][0].data.changes
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({ after: 'B', before: 'A', kind: 'field', path: 'name' })
+  })
+
+  it('ignores hidden API key secret fields on update', async () => {
+    const { create, payload } = payloadOf()
+    const { find } = build({ secretFields: ['secretHash', 'previousSecretHash'] })
+    const hook = find('posts').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'api-keys',
+      fields: [
+        { name: 'secretHash', type: 'text', hidden: true },
+        { name: 'previousSecretHash', type: 'text', hidden: true },
+        { name: 'description', type: 'text' },
+      ],
+    }
+    await hook({
+      collection,
+      doc: { id: 9, description: 'new' },
+      operation: 'update',
+      previousDoc: {
+        id: 9,
+        description: 'old',
+        previousSecretHash: 's0',
+        secretHash: 's1',
+      },
+      req,
+    })
+    const changes = create.mock.calls[0][0].data.changes
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({
+      after: 'new',
+      before: 'old',
+      kind: 'field',
+      path: 'description',
+    })
+    expect(JSON.stringify(changes)).not.toContain('secretHash')
+  })
+
+  it('ignores hidden fields present on both sides, including nested ones', async () => {
+    const { create, payload } = payloadOf()
+    const { find } = build()
+    const hook = find('posts').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'posts',
+      fields: [
+        { name: 'title', type: 'text', label: 'Headline' },
+        { name: 'secret', type: 'text', hidden: true },
+        { type: 'row', fields: [{ name: 'rowHidden', type: 'text', hidden: true }] },
+        { type: 'tabs', tabs: [{ fields: [{ name: 'tabHidden', type: 'text', hidden: true }] }] },
+      ],
+    }
+    await hook({
+      collection,
+      doc: { id: 1, rowHidden: 'r2', secret: 's2', tabHidden: 't2', title: 'B' },
+      operation: 'update',
+      previousDoc: { id: 1, rowHidden: 'r1', secret: 's1', tabHidden: 't1', title: 'A' },
+      req,
+    })
+    const changes = create.mock.calls[0][0].data.changes
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({ after: 'B', before: 'A', kind: 'field', path: 'title' })
+  })
+
+  it('passes visible previous fields to describe and keeps after unchanged', async () => {
+    const { create, payload } = payloadOf()
+    let seen:
+      | {
+          after: Record<string, unknown>
+          before: null | Record<string, unknown>
+          collection: string
+        }
+      | undefined
+    const { find } = build({
+      describe: (args) => {
+        seen = args
+        return []
+      },
+    })
+    const hook = find('posts').hooks!.afterChange![0] as unknown as Hook
+    const req = reqOf(payload)
+    const collection = {
+      slug: 'posts',
+      fields: [
+        { name: 'title', type: 'text', label: 'Headline' },
+        { name: 'secret', type: 'text', hidden: true },
+      ],
+    }
+    const doc = { id: 1, secret: 'new-secret', title: 'B' }
+    await hook({
+      collection,
+      doc,
+      operation: 'update',
+      previousDoc: { id: 1, gone: 'x', secret: 'old-secret', title: 'A' },
+      req,
+    })
+    expect(seen).toBeDefined()
+    expect(seen!.before).toEqual({ id: 1, title: 'A' })
+    expect(seen!.before).not.toHaveProperty('secret')
+    expect(seen!.before).not.toHaveProperty('gone')
+    expect(seen!.after).toBe(doc)
+    expect(seen!.collection).toBe('posts')
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('visiblePrevious', () => {
+  it('returns a new object without absent or hidden keys and does not mutate the input', () => {
+    const previousDoc = { id: 1, gone: 'x', secret: 's', title: 'A' }
+    const doc = { id: 1, secret: 's2', title: 'B' }
+    const fields = [{ name: 'secret', type: 'text', hidden: true }]
+    const snapshot = { ...previousDoc }
+    const result = visiblePrevious(previousDoc, doc, fields)
+    expect(result).toEqual({ id: 1, title: 'A' })
+    expect(result).not.toBe(previousDoc)
+    expect(previousDoc).toEqual(snapshot)
+  })
+
+  it('drops a hidden named tab without recursing into it', () => {
+    const previousDoc = { id: 1, inside: 'keep', meta: { a: 1 } }
+    const doc = { id: 1, inside: 'next', meta: { a: 2 } }
+    const fields = [
+      {
+        type: 'tabs',
+        tabs: [
+          { name: 'meta', fields: [{ name: 'inside', type: 'text', hidden: true }], hidden: true },
+        ],
+      },
+    ]
+    expect(visiblePrevious(previousDoc, doc, fields)).toEqual({ id: 1, inside: 'keep' })
+  })
+
+  it('recurses into an unnamed group but not a named group', () => {
+    const fields = [
+      { type: 'group', fields: [{ name: 'unnamedSecret', type: 'text', hidden: true }] },
+      {
+        name: 'named',
+        type: 'group',
+        fields: [{ name: 'namedSecret', type: 'text', hidden: true }],
+      },
+    ]
+    const previousDoc = {
+      id: 1,
+      named: { value: 1 },
+      namedSecret: 'b',
+      unnamedSecret: 'a',
+    }
+    const doc = { id: 1, named: { value: 2 }, namedSecret: 'd', unnamedSecret: 'c' }
+    expect(visiblePrevious(previousDoc, doc, fields)).toEqual({
+      id: 1,
+      named: { value: 1 },
+      namedSecret: 'b',
     })
   })
 })
