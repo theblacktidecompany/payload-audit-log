@@ -5,8 +5,8 @@ import type { Action, Context, Result } from './types.js'
 import { auditEndpoints } from './endpoints.js'
 import { DEFAULT_SLUG } from './types.js'
 
-export const LIST_VIEW_COMPONENT = '@theblacktidecompany/payload-audit-log/client#AuditLogList'
-export const HISTORY_VIEW_COMPONENT = '@theblacktidecompany/payload-audit-log/client#RecordHistory'
+export const LIST_VIEW_COMPONENT = 'payload-audit-log/client#AuditLogList'
+export const HISTORY_VIEW_COMPONENT = 'payload-audit-log/client#RecordHistory'
 
 export interface AuditCollectionOptions {
   admin?: CollectionConfig['admin']

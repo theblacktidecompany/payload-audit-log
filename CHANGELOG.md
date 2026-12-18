@@ -1,4 +1,4 @@
-# @theblacktidecompany/payload-audit-log
+# payload-audit-log
 
 ## 0.1.0
 
