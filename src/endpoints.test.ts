@@ -1,4 +1,4 @@
-import type { PayloadRequest } from 'payload'
+import type { Access, PayloadRequest } from 'payload'
 
 import { describe, expect, it, vi } from 'vitest'
 
@@ -36,6 +36,7 @@ const NOT_FOUND = { message: 'Not found.' }
 
 describe('history endpoint', () => {
   const handler = historyEndpoint(options).handler
+  const withRead = (read: Access) => historyEndpoint({ ...options, read }).handler
 
   it('is a GET on /history/:resource/:id', () => {
     const endpoint = historyEndpoint(options)
@@ -124,6 +125,159 @@ describe('history endpoint', () => {
     })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ docs: [{ id: 'e1' }], limit: 5, page: 2, totalDocs: 1 })
+  })
+
+  it('strips request details when read returns false', async () => {
+    const docs = [
+      {
+        id: 'e1',
+        action: 'updated',
+        actor: { id: 'u1', type: 'user' },
+        changes: [{ after: 'B', before: 'A', kind: 'field', label: 'Title', path: 'title' }],
+        request: { headers: { 'user-agent': 'agent' }, ip: '1.2.3.4' },
+        requestId: 'r1',
+      },
+    ]
+    const find = vi.fn().mockResolvedValue({ docs, totalDocs: 1 })
+    const read = vi.fn().mockResolvedValue(false)
+    const { req } = makeReq({ find })
+    const res = await withRead(read)(req)
+    expect(res.status).toBe(200)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledWith({ req })
+    expect(find).toHaveBeenCalledTimes(1)
+    const body = await res.json()
+    expect(body).toEqual({
+      docs: [
+        {
+          id: 'e1',
+          action: 'updated',
+          actor: { id: 'u1', type: 'user' },
+          changes: [{ after: 'B', before: 'A', kind: 'field', label: 'Title', path: 'title' }],
+          requestId: 'r1',
+        },
+      ],
+      limit: 20,
+      page: 1,
+      totalDocs: 1,
+    })
+    expect(body.docs[0]).not.toHaveProperty('request')
+  })
+
+  it('strips request details when read throws', async () => {
+    const find = vi.fn().mockResolvedValue({
+      docs: [{ id: 'e1', request: { ip: '1.2.3.4' }, requestId: 'r1' }],
+      totalDocs: 1,
+    })
+    const read = vi.fn().mockRejectedValue(new Error('read failed'))
+    const { req } = makeReq({ find })
+    const res = await withRead(read)(req)
+    expect(res.status).toBe(200)
+    expect(read).toHaveBeenCalledWith({ req })
+    expect(find).toHaveBeenCalledTimes(1)
+    const body = await res.json()
+    expect(body.docs).toEqual([{ id: 'e1', requestId: 'r1' }])
+    expect(body.docs[0]).not.toHaveProperty('request')
+  })
+
+  it('keeps request details when read returns true and makes no extra find', async () => {
+    const entry = {
+      id: 'e1',
+      action: 'updated',
+      request: { ip: '1.2.3.4' },
+      requestId: 'r1',
+    }
+    const find = vi.fn().mockResolvedValue({ docs: [entry], totalDocs: 1 })
+    const read = vi.fn().mockResolvedValue(true)
+    const { req } = makeReq({ find })
+    const res = await withRead(read)(req)
+    expect(res.status).toBe(200)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledWith({ req })
+    expect(find).toHaveBeenCalledTimes(1)
+    expect(await res.json()).toEqual({ docs: [entry], limit: 20, page: 1, totalDocs: 1 })
+  })
+
+  it('keeps request details only on entries matching a Where read result', async () => {
+    const where = { actorType: { equals: 'user' } }
+    const pageDocs = [
+      { id: 'e1', action: 'updated', request: { ip: '1.2.3.4' }, requestId: 'r1' },
+      { id: 'e2', action: 'deleted', request: { ip: '5.6.7.8' }, requestId: 'r2' },
+      { id: 'e3', action: 'created', request: { ip: '9.9.9.9' }, requestId: 'r3' },
+    ]
+    const find = vi
+      .fn()
+      .mockResolvedValueOnce({ docs: pageDocs, totalDocs: 3 })
+      .mockResolvedValueOnce({ docs: [{ id: 'e1' }, { id: 'e3' }] })
+    const read = vi.fn().mockResolvedValue(where)
+    const { req } = makeReq({ find, query: { limit: '3', page: '2' } })
+    const res = await withRead(read)(req)
+    expect(res.status).toBe(200)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledWith({ req })
+    expect(find).toHaveBeenCalledTimes(2)
+    expect(find.mock.calls[1][0]).toEqual({
+      collection: 'audit-events',
+      depth: 0,
+      limit: 3,
+      overrideAccess: true,
+      pagination: false,
+      select: { id: true },
+      where: { and: [where, { id: { in: ['e1', 'e2', 'e3'] } }] },
+    })
+    const body = await res.json()
+    expect(body).toEqual({
+      docs: [pageDocs[0], { id: 'e2', action: 'deleted', requestId: 'r2' }, pageDocs[2]],
+      limit: 3,
+      page: 2,
+      totalDocs: 3,
+    })
+    expect(body.docs[0]).toHaveProperty('request')
+    expect(body.docs[1]).not.toHaveProperty('request')
+    expect(body.docs[2]).toHaveProperty('request')
+  })
+
+  it('strips request details when the Where query throws', async () => {
+    const where = { actorType: { invalid: true } }
+    const pageDocs = [
+      { id: 'e1', action: 'updated', request: { ip: '1.2.3.4' }, requestId: 'r1' },
+      { id: 'e2', action: 'deleted', request: { ip: '5.6.7.8' }, requestId: 'r2' },
+    ]
+    const find = vi
+      .fn()
+      .mockResolvedValueOnce({ docs: pageDocs, totalDocs: 2 })
+      .mockRejectedValueOnce(new Error('invalid Where'))
+    const read = vi.fn().mockResolvedValue(where)
+    const { req } = makeReq({ find })
+    const res = await withRead(read)(req)
+    expect(res.status).toBe(200)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledWith({ req })
+    expect(find).toHaveBeenCalledTimes(2)
+    const body = await res.json()
+    expect(body).toEqual({
+      docs: [
+        { id: 'e1', action: 'updated', requestId: 'r1' },
+        { id: 'e2', action: 'deleted', requestId: 'r2' },
+      ],
+      limit: 20,
+      page: 1,
+      totalDocs: 2,
+    })
+    expect(body.docs[0]).not.toHaveProperty('request')
+    expect(body.docs[1]).not.toHaveProperty('request')
+  })
+
+  it('skips the extra find when a Where is returned for an empty page', async () => {
+    const where = { actorType: { equals: 'user' } }
+    const find = vi.fn().mockResolvedValue({ docs: [], totalDocs: 0 })
+    const read = vi.fn().mockResolvedValue(where)
+    const { req } = makeReq({ find })
+    const res = await withRead(read)(req)
+    expect(res.status).toBe(200)
+    expect(read).toHaveBeenCalledWith({ req })
+    expect(find).toHaveBeenCalledTimes(1)
+    expect(await res.json()).toEqual({ docs: [], limit: 20, page: 1, totalDocs: 0 })
   })
 
   it.each([

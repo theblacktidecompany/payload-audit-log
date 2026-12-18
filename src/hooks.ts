@@ -203,6 +203,67 @@ export function afterOperationHook(): AfterOperationHook {
   }
 }
 
+function collectHiddenFields(fields: unknown[], hidden: Set<string>): void {
+  for (const field of fields) {
+    if (field === null || typeof field !== 'object') {
+      continue
+    }
+    const candidate = field as {
+      fields?: unknown
+      hidden?: unknown
+      name?: unknown
+      tabs?: unknown
+      type?: unknown
+    }
+    if (typeof candidate.name === 'string' && candidate.hidden === true) {
+      hidden.add(candidate.name)
+    }
+    if (candidate.type === 'row' || candidate.type === 'collapsible') {
+      if (Array.isArray(candidate.fields)) {
+        collectHiddenFields(candidate.fields, hidden)
+      }
+    } else if (candidate.type === 'tabs') {
+      if (Array.isArray(candidate.tabs)) {
+        for (const tab of candidate.tabs) {
+          if (tab === null || typeof tab !== 'object') {
+            continue
+          }
+          const entry = tab as { fields?: unknown; hidden?: unknown; name?: unknown }
+          if (typeof entry.name === 'string') {
+            if (entry.hidden === true) {
+              hidden.add(entry.name)
+            }
+          } else if (Array.isArray(entry.fields)) {
+            collectHiddenFields(entry.fields, hidden)
+          }
+        }
+      }
+    } else if (candidate.type === 'group' && typeof candidate.name !== 'string') {
+      if (Array.isArray(candidate.fields)) {
+        collectHiddenFields(candidate.fields, hidden)
+      }
+    }
+  }
+}
+
+function hiddenFieldNames(fields: undefined | unknown[]): Set<string> {
+  const hidden = new Set<string>()
+  collectHiddenFields(fields ?? [], hidden)
+  return hidden
+}
+
+export function visiblePrevious(previousDoc: Doc, doc: Doc, fields: undefined | unknown[]): Doc {
+  const hidden = hiddenFieldNames(fields)
+  const out: Doc = {}
+  for (const [key, value] of Object.entries(previousDoc)) {
+    if (!(key in doc) || hidden.has(key)) {
+      continue
+    }
+    out[key] = value
+  }
+  return out
+}
+
 export function afterChangeHook(options: HookOptions): AfterChangeHook {
   return async ({ collection, doc, operation, previousDoc, req }) => {
     const slug = collection.slug
@@ -214,7 +275,7 @@ export function afterChangeHook(options: HookOptions): AfterChangeHook {
       const previous =
         operation === 'create' || !previousDoc || Object.keys(previousDoc as Doc).length === 0
           ? null
-          : (previousDoc as Doc)
+          : visiblePrevious(previousDoc as Doc, after, collection.fields)
       const action = classifyWrite({
         doc: after,
         hasDrafts: hasDrafts(collection),
@@ -226,7 +287,10 @@ export function afterChangeHook(options: HookOptions): AfterChangeHook {
       const changes = described
         ? prepareDescribedChanges(described, options.secretFields)
         : diffFields(previous, after, {
-            ignore: options.versionField ? [options.versionField] : [],
+            ignore: [
+              ...(options.versionField ? [options.versionField] : []),
+              ...hiddenFieldNames(collection.fields),
+            ],
             labels: labelsOf(collection),
             secrets: options.secretFields,
           })

@@ -7,7 +7,9 @@ export type StoredEntry = {
   createdAt: string
   id: number | string
   requestId?: null | string
-} & AuditEntry
+} & {
+  request?: AuditEntry['request']
+} & Omit<AuditEntry, 'request'>
 
 export interface HistoryPage {
   docs: StoredEntry[]
